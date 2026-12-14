@@ -18,7 +18,9 @@ internal sealed class Remote
     public RCC_CarControllerV3 Controller;
     public int SpawnedModel;
     public byte[] Paint;
+    public byte[] Finish;
     public byte[] PaintedFrom;
+    public byte[] PaintedFinish;
     public byte[] PaintedRead;
     public GameObject PaintedCar;
     public float RepaintAt;
@@ -33,6 +35,7 @@ internal sealed class Remote
     public float NextRest;
     public bool RestLogged;
     public bool Shown;
+    public bool Left;
     public WalkState Walk;
     public float WalkSeen;
     public character_animController Figure;
@@ -72,6 +75,12 @@ internal sealed class Remote
     public DuelState Duel;
     public byte RaceRival = Protocol.NoRacer;
     public Color? CrewColour;
+    public BoxCollider Hitbox;
+    public GameObject HitboxCar;
+    public float HitboxLookAt;
+    private GUIContent _tagContent;
+    private GUIContent _crewContent;
+    private string _tagText;
 
     public bool Racing => RaceRival != Protocol.NoRacer;
 
@@ -83,6 +92,34 @@ internal sealed class Remote
     public string Crew => IsBot ? Stats?.Crew ?? "" : ServerCrew;
 
     public string Tag => Crew.Length > 0 ? $"[{Crew}] {Name}" : Name;
+
+    public GUIContent TagContent
+    {
+        get
+        {
+            Refresh();
+            return _tagContent;
+        }
+    }
+
+    public GUIContent CrewContent
+    {
+        get
+        {
+            Refresh();
+            return _crewContent;
+        }
+    }
+
+    private void Refresh()
+    {
+        var tag = Tag;
+        if (tag == _tagText)
+            return;
+        _tagText = tag;
+        _tagContent = new GUIContent(tag);
+        _crewContent = new GUIContent($"[{Crew}]");
+    }
 
     public bool WantsBuild => Build != null && (IsBot || RemoteBuilds.Enabled);
 
@@ -202,7 +239,7 @@ internal sealed class RemoteCars
 
     private void Begin(Remote remote, Vector3 fallbackSpawn)
     {
-        if (!remote.NeedsSpawn || HasFailed(remote.Model))
+        if (remote.Left || !remote.NeedsSpawn || HasFailed(remote.Model))
             return;
         _parent = Object.FindObjectOfType<CarParent>();
         if (_parent == null)
@@ -260,6 +297,12 @@ internal sealed class RemoteCars
         RestoreLocalPlayer(localCar);
         if (!IsWanted(result))
             return;
+        if (_current.Left)
+        {
+            Object.Destroy(result);
+            _current = null;
+            return;
+        }
         var start = SlowStep.Start();
         Forget(_current);
         // spawner parents it to whatever's around, that can get switched off when a race loads

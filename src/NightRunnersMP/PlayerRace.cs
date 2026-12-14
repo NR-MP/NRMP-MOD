@@ -26,6 +26,7 @@ internal sealed class PlayerRace
     private const float RouteSearchMeters = 12f;
     private const float MaxRouteSearchMeters = 60f;
     private const float PositionLogSeconds = 10f;
+    private const string NoTime = "--:--.--";
 
     public static readonly (int Id, string Name)[] Races =
     {
@@ -104,7 +105,11 @@ internal sealed class PlayerRace
     private float _resultsEnd;
     private float _forfeitUntil;
     private float _nextPaint;
+#if URP
+    private PlanetJem.UI.CinematicScreen _menu;
+#else
     private pauseMenu _menu;
+#endif
     private character_carPrefab _character;
     private string _playerName;
     private readonly List<(character_carPrefab Character, string Name)> _renamed = new();
@@ -177,7 +182,7 @@ internal sealed class PlayerRace
             _stage = Stage.Offered;
             return;
         }
-        if (_stage != Stage.None || !_remotes.TryGetValue(from, out var rival))
+        if (_stage != Stage.None || !_remotes.TryGetValue(from, out var rival) || !Array.Exists(Races, r => r.Id == raceId))
         {
             Answer(false);
             return;
@@ -258,6 +263,9 @@ internal sealed class PlayerRace
 
     public void OnResult(byte winner, int winnerMs, int loserMs)
     {
+        // the loser's time can land after i'm out, it would wait here for my next race
+        if (!Racing)
+            return;
         _winner = winner;
         _winnerMs = winnerMs;
         _loserMs = loserMs;
@@ -800,11 +808,12 @@ internal sealed class PlayerRace
     // has itself on top no matter what, so the server's word goes in both
     private void ApplyResult(RCC_CarControllerV3 player, RCC_CarControllerV3 opponent)
     {
-        if (_winner < 0 || player == null || opponent == null)
+        if (player == null || opponent == null)
+            return;
+        ShowTimes(player, opponent);
+        if (_winner < 0)
             return;
         var won = _winner == _myId;
-        ShowTime(player, won ? _winnerMs : _loserMs);
-        ShowTime(opponent, won ? _loserMs : _winnerMs);
         if (!won && !_finishSent && !_opponentFinished && !_forfeited)
         {
             _opponentFinished = true;
@@ -830,34 +839,71 @@ internal sealed class PlayerRace
         order.Insert(0, first);
     }
 
-    private static void ShowTime(RCC_CarControllerV3 car, int ms)
+    private int ServerMs(bool mine) => _winner < 0 ? -1 : mine == (_winner == _myId) ? _winnerMs : _loserMs;
+
+    // finish first and the game makes up a time for the rival from the gap, and their car's clock here runs on my side of the lag.
+    // so the rival only ever gets the server's time, or none yet. mine keeps the game's till the server's is in
+    private void ShowTimes(RCC_CarControllerV3 player, RCC_CarControllerV3 opponent)
     {
-        if (ms < 0)
-            return;
-        car.overwrite_time = true;
-        car.timeText = Clock(ms);
+        var mine = ServerMs(true);
+        var theirs = ServerMs(false);
+        if (mine >= 0)
+            ShowTime(player, Clock(mine));
+        if (theirs >= 0 || _finishSent)
+            ShowTime(opponent, theirs >= 0 ? Clock(theirs) : NoTime);
     }
+
+    private static void ShowTime(RCC_CarControllerV3 car, string time)
+    {
+        car.overwrite_time = true;
+        car.timeText = time;
+    }
+
+#if URP
+    private static PlanetJem.UI.Components.UIText SlotTime(PlanetJem.UI.CinematicScreen.RacerSlot slot) => slot.Time;
+#else
+    private static PlanetJem.UI.Components.UIText SlotTime(pauseMenu.racerSlot slot) => slot.racer_Time;
+#endif
 
     private static string Clock(int ms) => $"{ms / 60000:00}:{ms / 1000 % 60:00}.{ms / 10 % 100:00}";
 
     // game fills these in once and writes DNF for whoever's still driving, the loser's time can land later
     private void PaintResults(RCC_CarControllerV3 player, RCC_CarControllerV3 opponent)
     {
-        if (_winner < 0 || Time.unscaledTime < _nextPaint)
+        if (Time.unscaledTime < _nextPaint)
             return;
         _nextPaint = Time.unscaledTime + FindHostSeconds;
+#if URP
+        _menu = GodConstant.Instance.cinematicScreen;
+#else
         _menu ??= GodConstant.Instance.spawnedUI;
+#endif
         var order = _host.finishOrder_;
         if (_menu == null || order == null)
             return;
+#if URP
+        var slots = _menu.racerSlots_;
+#else
         var slots = _menu.race_racerResultsSlots;
-        var won = _winner == _myId;
-        for (var i = 0; i < order.Count && i < slots.Length; i++)
+#endif
+        for (var i = 0; i < 2 && i < slots.Length; i++)
         {
-            var mine = order[i] == player;
-            var ms = mine == won ? _winnerMs : _loserMs;
-            if (ms >= 0 && (mine || order[i] == opponent))
-                slots[i].racer_Time.SetText(Clock(ms));
+            // whoever's still driving isn't in the finish list, their slot is the next one
+            RCC_CarControllerV3 car;
+            if (i < order.Count)
+                car = order[i];
+            else if (i == 1 && order.Count == 1)
+                car = order[0] == player ? opponent : player;
+            else
+                break;
+            var mine = car == player;
+            if (!mine && car != opponent)
+                continue;
+            var ms = ServerMs(mine);
+            if (ms >= 0)
+                SlotTime(slots[i]).SetText(Clock(ms));
+            else if (!mine)
+                SlotTime(slots[i]).SetText(NoTime);
         }
     }
 

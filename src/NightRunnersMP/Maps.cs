@@ -23,6 +23,7 @@ internal sealed class CustomMap
     public string Name = "";
     public string Version = "";
     public string Author = "";
+    public string Converter = "";
     public string[] Bundles;
     public string[] Scenes;
     public float[] Spawn;
@@ -379,6 +380,10 @@ internal sealed class Maps
         }
         if (!_haruna.Captured)
         {
+#if URP
+            if (!MapShaders.Find())
+                _log.LogWarning("Map travel: the game's lit shader isn't loaded, the map may not draw");
+#endif
             _haruna.Capture();
             _haruna.Suspend();
         }
@@ -479,6 +484,9 @@ internal sealed class Maps
         }
         var origin = Origin;
         int added = 0, carried = 0, renderers = 0, pink = 0;
+#if URP
+        var swapped = 0;
+#endif
         Transform first = null;
         foreach (var scene in _scenes)
         {
@@ -507,6 +515,13 @@ internal sealed class Maps
                     camera.enabled = false;
                 foreach (var listener in root.GetComponentsInChildren<AudioListener>(true))
                     listener.enabled = false;
+#if URP
+                foreach (var light in root.GetComponentsInChildren<Light>(true))
+                    if (light.type == LightType.Directional)
+                        light.enabled = false;
+                swapped += MapShaders.Convert(root);
+                MapSky.Add(root);
+#endif
                 foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
                 {
                     renderers++;
@@ -519,6 +534,9 @@ internal sealed class Maps
         _ground = first;
         Physics.SyncTransforms();
         Step($"3 {_scenes.Count} scenes in, {added} roots given a FloatingOriginRoot, {carried} carried one, aligned to origin offset {origin}, {renderers} renderers, {pink} with a shader this game can't draw");
+#if URP
+        Step($"3 {swapped} materials moved to the game's lit shader");
+#endif
 
         _haruna.Activate(_scenes.FirstOrDefault());
 
@@ -894,13 +912,7 @@ internal sealed class Maps
         var places = new List<Teleports.Place>();
         var map = Current;
         if (OnPort)
-        {
-            places.Add(new Teleports.Place { Name = "Back to Ikaho", Kind = "MAP", Run = () => Leave() });
-            places.AddRange(_port.Spots(Tell));
-            return places;
-        }
-        foreach (var other in Installed.Where(m => m != map))
-            places.Add(new Teleports.Place { Name = other.Name, Kind = "MAP", Run = () => Enter(other) });
+            return _port.Spots(Tell);
         if (map == null)
             return places;
         places.Add(new Teleports.Place
@@ -921,7 +933,7 @@ internal sealed class Maps
             places.Add(new Teleports.Place
             {
                 Name = spot.Name,
-                Kind = "MAP",
+                Kind = "SPOT",
                 Direct = true,
                 Pose = (out Vector3 p, out Quaternion r) =>
                 {

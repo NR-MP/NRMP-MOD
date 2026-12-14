@@ -96,7 +96,7 @@ internal static class Avatars
     public static void Draw(Rect rect, Texture2D picture, bool hasPicture, string name)
     {
         if (picture != null)
-            GUI.DrawTexture(rect, picture);
+            Hud.Texture(rect, picture);
         if (!hasPicture && name.Length > 0)
             GUI.Label(new Rect(rect.center.x - 5, rect.center.y - 11, rect.width, 24), name.Substring(0, 1).ToUpperInvariant());
     }
@@ -147,7 +147,7 @@ internal static class Avatars
 
         var picSide = remote.IsBot ? 0f : Mathf.Round(32 * scale);
         var pad = Mathf.Round(4 * scale);
-        var text = new GUIContent(remote.Tag);
+        var text = remote.TagContent;
         var textSize = _tagStyle.CalcSize(text);
         var textWidth = Mathf.Min(textSize.x, 200 * scale);
         var height = Mathf.Max(picSide, textSize.y) + pad * 2;
@@ -158,7 +158,7 @@ internal static class Avatars
 
         var color = GUI.color;
         GUI.color = new Color(color.r, color.g, color.b, TagAlpha * fade);
-        GUI.DrawTexture(box, Texture2D.blackTexture);
+        Hud.Texture(box, Texture2D.blackTexture);
         GUI.color = new Color(color.r, color.g, color.b, fade);
         if (picSide > 0)
             Draw(new Rect(box.x + pad, box.y + (height - picSide) / 2f, picSide, picSide), remote.Avatar, remote.HasPicture, remote.Name);
@@ -172,7 +172,7 @@ internal static class Avatars
         if (remote.CrewColour is Color crew && remote.Crew.Length > 0)
         {
             _tagStyle.normal.textColor = crew;
-            GUI.Label(label, $"[{remote.Crew}]", _tagStyle);
+            GUI.Label(label, remote.CrewContent, _tagStyle);
             _tagStyle.normal.textColor = white;
         }
         GUI.color = color;

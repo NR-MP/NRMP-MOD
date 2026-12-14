@@ -45,6 +45,9 @@ internal sealed class RaceCall
     private string _callerName;
     private Remote _aimed;
     private Remote _rival;
+    private Parking _parking;
+    private meetSpot _spot;
+    private bool _focused;
     private byte _myId;
     private bool _outgoing;
     private int _roadIndex;
@@ -76,6 +79,7 @@ internal sealed class RaceCall
         try
         {
             _myId = myId;
+            _parking = parking;
             if (_step != Step.Idle)
                 Run();
             else if (!blocked)
@@ -166,6 +170,7 @@ internal sealed class RaceCall
 
         _rival = rival;
         _outgoing = outgoing;
+        _spot = _parking.CurrentSpot;
         _caller = _race.Lender() ?? throw new InvalidOperationException("No racer to lend a character");
         _callerName = _caller.aiRacer_characterName;
         _caller.aiRacer_characterName = rival.Tag;
@@ -201,6 +206,10 @@ internal sealed class RaceCall
             Finish();
             return;
         }
+        if (_run.HungUp)
+            Unfocus();
+        else
+            Focus();
         if (_step == Step.Ending)
             return;
         if (_cancelShown && _step != Step.Waiting)
@@ -253,6 +262,43 @@ internal sealed class RaceCall
         {
             WaitAnswer();
         }
+    }
+
+    // meetSpot.Update puts the call camera on aiRacer_currentTarget and freezes the walker, only if there is one. a player isn't
+    // a car_AIRacer so it gets done here. the game parents the rig to the racer, a player's car can despawn mid call so it only follows
+    private void Focus()
+    {
+        if (_spot == null)
+            return;
+        _focused = true;
+        _spot.aiRacer_currentTarget = null;
+        var walker = _spot.localController_;
+        if (walker != null)
+            walker.SetFrozen(true);
+        var rig = _spot.meetspotAttack_playerSpawn;
+        var car = _rival.Car != null ? _rival.Car : _rival.Placeholder;
+        if (rig == null || car == null)
+            return;
+        if (rig.parent != _spot.transform)
+            rig.SetParent(_spot.transform, true);
+        rig.SetPositionAndRotation(car.transform.position, car.transform.rotation);
+        if (!rig.gameObject.activeSelf)
+            rig.gameObject.SetActive(true);
+    }
+
+    private void Unfocus()
+    {
+        if (!_focused)
+            return;
+        _focused = false;
+        if (_spot == null)
+            return;
+        var rig = _spot.meetspotAttack_playerSpawn;
+        if (rig != null)
+            rig.gameObject.SetActive(false);
+        var walker = _spot.localController_;
+        if (walker != null)
+            walker.SetFrozen(false);
     }
 
     private void After(UniTask task, Action then)
@@ -492,6 +538,8 @@ internal sealed class RaceCall
         if (_cancelShown)
             HideCancel();
         ClosePrompt();
+        Unfocus();
+        _spot = null;
         if (_caller != null)
             _caller.aiRacer_characterName = _callerName;
         _caller = null;

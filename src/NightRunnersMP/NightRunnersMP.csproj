@@ -7,6 +7,7 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GameDir Condition="'$(GameDir)' == '' And Exists('$(MSBuildThisFileDirectory)..\..\..\..\Game\Night Runners Private Alpha v3.27')">$(MSBuildThisFileDirectory)..\..\..\..\Game\Night Runners Private Alpha v3.27</GameDir>
     <GameDir Condition="'$(GameDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\Game\Night Runners Private Alpha v3.27</GameDir>
     <ImplicitUsings>disable</ImplicitUsings>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
@@ -14,6 +15,11 @@
     <DebugType>embedded</DebugType>
     <!-- The bundled game runtime is what actually runs this, so skip the end-of-support warning. -->
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="Exists('$(GameDir)\BepInEx\interop\Unity.RenderPipelines.Universal.Runtime.dll')">
+    <Urp>true</Urp>
+    <DefineConstants>$(DefineConstants);URP</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -43,8 +49,12 @@
     <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.UI.dll" Private="false" />
     <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.UIModule.dll" Private="false" />
     <Reference Include="$(GameDir)\BepInEx\interop\Rewired_Core.dll" Private="false" />
-    <Reference Include="$(GameDir)\BepInEx\interop\Vendor.AzureSky.dll" Private="false" />
-    <Reference Include="$(GameDir)\BepInEx\interop\Unity.Postprocessing.Runtime.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Vendor.AzureSky.dll" Private="false" Condition="'$(Urp)' != 'true'" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Unity.Postprocessing.Runtime.dll" Private="false" Condition="'$(Urp)' != 'true'" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Unity.RenderPipelines.Core.Runtime.dll" Private="false" Condition="'$(Urp)' == 'true'" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Unity.RenderPipelines.Universal.Runtime.dll" Private="false" Condition="'$(Urp)' == 'true'" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.ManagedKernelModule.dll" Private="false" Condition="'$(Urp)' == 'true'" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.UICommonModule.dll" Private="false" Condition="'$(Urp)' == 'true'" />
     <Reference Include="$(GameDir)\BepInEx\interop\Unity.Addressables.dll" Private="false" />
     <Reference Include="$(GameDir)\BepInEx\interop\Unity.ResourceManager.dll" Private="false" />
   </ItemGroup>

@@ -149,7 +149,7 @@ internal sealed class ChatBox
         {
             var saved = GUI.color;
             GUI.color = Faded(Color.white);
-            GUI.DrawTexture(new Rect(x, y, PictureSize * scale, PictureSize * scale), line.Picture);
+            Hud.Texture(new Rect(x, y, PictureSize * scale, PictureSize * scale), line.Picture);
             GUI.color = saved;
             x += (PictureSize + 6f) * scale;
         }
@@ -172,7 +172,7 @@ internal sealed class ChatBox
             _inputBack.SetPixel(0, 0, new Color(0f, 0f, 0f, 0.6f));
             _inputBack.Apply();
         }
-        GUI.DrawTexture(new Rect(Left * scale, y, InputWidth * scale, InputHeight * scale), _inputBack);
+        Hud.Texture(new Rect(Left * scale, y, InputWidth * scale, InputHeight * scale), _inputBack);
         Text((Left + 8f) * scale, y + 3f * scale, $"Say: {_draft}_", Color.white);
     }
 

@@ -334,6 +334,7 @@ internal sealed class Parking
         _fromParked = space.transform.rotation * Quaternion.Inverse(car.rotation);
         var oldPosition = car.position;
         Rest(ownCar, space.transform);
+#if !URP
         // the intro's first panel was put down next to where the game parked you, bring it along
         var panels = spot.intro3DUI_array;
         if (panels != null && panels.Length > 0 && panels[0] != null && !panels[0].transform.IsChildOf(car))
@@ -341,10 +342,13 @@ internal sealed class Parking
             var panel = panels[0].transform;
             panel.SetPositionAndRotation(car.position + _fromParked * (panel.position - oldPosition), _fromParked * panel.rotation);
         }
+#endif
         spot.playerParkingSpace_ = space;
         spot.player_parkingSpot = space.transform;
+#if !URP
         // the intro's name and money signs sit next to the car, placed once. moved the car after that and they float off screen
         spot.AlignIntroStatsToPlayer();
+#endif
         _log.LogInfo($"Parked in space {ownId % _spaces.Count} at {car.position}, space height {space.transform.position.y}");
     }
 
@@ -360,6 +364,7 @@ internal sealed class Parking
             return;
         var car = spot.parking_playerCar.transform.position;
         var text = new System.Text.StringBuilder($"PA intro shot {angle}, car at {car}");
+#if !URP
         var panels = spot.intro3DUI_array;
         for (var i = 0; panels != null && i < panels.Length; i++)
         {
@@ -367,6 +372,7 @@ internal sealed class Parking
             if (panel != null)
                 text.Append($", panel {i} {(panel.activeInHierarchy ? "on" : "off")} {Vector3.Distance(panel.transform.position, car):F1} m from car");
         }
+#endif
         var camera = Camera.main;
         if (camera != null)
             text.Append($", camera {Vector3.Distance(camera.transform.position, car):F1} m from car");
@@ -399,10 +405,12 @@ internal sealed class Parking
         for (var i = 0; racers != null && i < racers.Count; i++)
             if (racers[i] != null)
                 Hide(racers[i].gameObject, position);
+#if !URP
         var props = spot.parking_carProps;
         for (var i = 0; props != null && i < props.Count; i++)
             if (props[i] != null)
                 Hide(props[i], position);
+#endif
     }
 
     private void Hide(GameObject npc, Vector3 position)

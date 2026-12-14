@@ -27,6 +27,7 @@ internal sealed class CarHits
     private const float MinMass = 400f;
     private const float MaxMass = 4000f;
     private const float SpeedWindow = 0.1f;
+    private const float HitboxLookSeconds = 0.5f;
     private const float SpeedSlack = 5f;
     private const float UnknownSpeed = 120f;
     private const float ClosingRatio = 1.3f;
@@ -102,10 +103,15 @@ internal sealed class CarHits
             return;
 
         var now = Time.time;
+        if (!NetBehaviour.PlayerCollisions.Value)
+        {
+            Expire(now);
+            return;
+        }
         var mine = Place(car.transform, _box.center, _box.extents);
         foreach (var remote in remotes)
         {
-            var hitbox = remote.Car != null && remote.Car.activeInHierarchy ? RemoteCars.Hitbox(remote.Car) : null;
+            var hitbox = remote.Car != null && remote.Car.activeInHierarchy ? HitboxOf(remote, now) : null;
             if (hitbox == null || !hitbox.enabled)
                 continue;
             var theirs = Place(hitbox.transform, hitbox.center, hitbox.size / 2f);
@@ -150,6 +156,18 @@ internal sealed class CarHits
             }
         }
         Expire(now);
+    }
+
+    // the hitbox only gets made once both sides are solid, so a miss is looked up again now and then
+    private static BoxCollider HitboxOf(Remote remote, float now)
+    {
+        if (remote.HitboxCar != remote.Car || (remote.Hitbox == null && now >= remote.HitboxLookAt))
+        {
+            remote.HitboxCar = remote.Car;
+            remote.Hitbox = RemoteCars.Hitbox(remote.Car);
+            remote.HitboxLookAt = now + HitboxLookSeconds;
+        }
+        return remote.Hitbox;
     }
 
     public static byte[] Write(byte target, Vector3 normal, float closing, float mass)

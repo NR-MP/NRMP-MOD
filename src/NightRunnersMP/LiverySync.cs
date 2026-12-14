@@ -308,7 +308,11 @@ internal sealed class LiverySync
         if (main == null)
             return;
         var mask = job.LiveryMask != null ? Load(job.LiveryMask, true) : null;
+#if URP
+        PlanetJem.Customization.CarPaintCustomizer.SetLivery(car, main, job.LiveryFinish, mask);
+#else
         car.SetLiveryDecal(main, job.LiveryFinish, mask);
+#endif
         _worn[remote] = (remote.Car, Key(job.LiveryMain, false), mask != null ? Key(job.LiveryMask, true) : null);
         _log.LogInfo($"Livery on {remote.Name}'s car");
     }
