@@ -9,6 +9,20 @@ internal static class Hud
     private const int FontSize = 20;
 
     private static GUIStyle _style;
+    private static GUIStyle _fill;
+    private static GUIStyleState _fillState;
+
+    // GUI.DrawTexture fails to unstrip on 3.3.8
+    public static void Texture(Rect rect, Texture2D texture)
+    {
+        if (_fill == null)
+        {
+            _fill = new GUIStyle();
+            _fillState = _fill.normal;
+        }
+        _fillState.background = texture;
+        GUI.Label(rect, GUIContent.none, _fill);
+    }
 
     public static void Banner(string text, int line)
     {

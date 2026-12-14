@@ -76,7 +76,7 @@ public sealed class Interpolator
 
     public bool HasData => _count > 0;
     public ushort Scene => _count > 0 ? _buffer[_count - 1].Scene : (ushort)0;
-    public double LeadMs => _leading && _count > 0 ? _playMs - _buffer[_count - 1].TimeMs : 0;
+    public double LeadMs { get; private set; }
 
     private double ClockOffset => Math.Min(_lowest, _lowestBefore);
 
@@ -283,7 +283,8 @@ public sealed class Interpolator
         _hasRaw = true;
 
         ref var last = ref _buffer[_count - 1];
-        var starved = _playMs - last.TimeMs > FullLeadSeconds * 1000 && last.Velocity.LengthSquared() > 1f;
+        LeadMs = _playMs - last.TimeMs;
+        var starved = LeadMs > FullLeadSeconds * 1000 && last.Velocity.LengthSquared() > 1f;
         if (starved && !_extrapolating)
             RanOut++;
         _extrapolating = starved;

@@ -19,9 +19,11 @@ public class Plugin : BasePlugin
         NetBehaviour.Log = Log;
         NetBehaviour.Host = Config.Bind("Server", "Host", "127.0.0.1", "Server address.").Value;
         NetBehaviour.Port = Config.Bind("Server", "Port", Protocol.DefaultPort, "Server UDP port.").Value;
-        NetBehaviour.JoinKey = Config.Bind("Server", "JoinKey", "", "Key shared with your friends.").Value;
+        NetBehaviour.JoinKey = Config.Bind("Server", "JoinKey", "", "Your own key, from /key in the NRMP Discord.").Value;
 
         NetBehaviour.SpawnRealCars = Config.Bind("Player", "SpawnRealCars", true, "Show other players as real cars instead of boxes.").Value;
+
+        NetBehaviour.PredictCars = Config.Bind("Player", "PredictCars", false, "Draw other players' cars where they are now instead of a moment ago. Jerky in busy lobbies.").Value;
 
         NetBehaviour.SkipIntro = Config.Bind("Player", "SkipIntro", true, "Skip the intro video at startup.").Value;
 
@@ -31,7 +33,7 @@ public class Plugin : BasePlugin
 
         CarSignals.HornKey = Config.Bind("Player", "HornKey", UnityEngine.KeyCode.H, "Hold to honk, everyone near you hears it.");
 
-        RemoteBuilds.Enabled = Config.Bind("Player", "FitPlayersParts", true, "Fit other players' parts to their cars. Not yet tried in the game.").Value;
+        RemoteBuilds.Enabled = Config.Bind("Player", "FitPlayersParts", true, "Fit other players' parts to their cars.").Value;
 
         NetBehaviour.SpawnStop = Config.Bind("Player", "SpawnStop", GodConstant.MeetSpots_All.MH_IKAHO_PA,
             "Parking stop to start at when choosing Multiplayer.").Value;
@@ -41,6 +43,9 @@ public class Plugin : BasePlugin
         OriginGuard.Install(harmony);
         RemoteLights.Install(harmony);
         ResetGuard.Install(harmony, Log);
+#if URP
+        MapSky.Install(harmony);
+#endif
 
         AddComponent<NetBehaviour>();
         Log.LogInfo($"{Name} {Version} loaded, server {NetBehaviour.Host}:{NetBehaviour.Port}");

@@ -105,6 +105,8 @@ public enum BlobKind : byte
     Duel = 8,
     // who i'm racing, empty when i'm not. spectators pick races from these
     Race = 9,
+    // what the 3.2.x paint can't carry. goes next to SetPaint, old clients skip it
+    Finish = 10,
 }
 
 public static class Signal
@@ -162,6 +164,8 @@ public enum RejectReason : byte
     ServerFull = 4,
     NoRole = 5,
     Banned = 6,
+    Replaced = 7,
+    Kicked = 8,
 }
 
 public struct ConnectRequest

@@ -21,6 +21,7 @@ internal sealed class MenuUi
     private const float CountWidth = 150f;
     private const float KeyGap = 10f;
     private const float KeyHeight = 56f;
+    private const float TabWidth = 170f;
 
     private static readonly Color Accent = new(0.749f, 0.063f, 0.063f);
     private static readonly Color Deep = new(0.09f, 0.09f, 0.098f);
@@ -118,7 +119,7 @@ internal sealed class MenuUi
     {
         GUI.Box(Panel, "", _panel);
         if (_logo != null)
-            GUI.DrawTexture(new Rect(Panel.x + 20, Panel.y + 12, 260, 52), _logo);
+            Hud.Texture(new Rect(Panel.x + 20, Panel.y + 12, 260, 52), _logo);
         DrawSplash();
         GUI.Label(new Rect(Panel.xMax - 420, Panel.y + 12, 400, 52), section, _navLabel);
 
@@ -160,6 +161,18 @@ internal sealed class MenuUi
         GUI.Box(rect, "", lit ? _buttonHover : _button);
         GUI.Label(rect, caption, !enabled ? _keyOff : lit ? _keyLit : _key);
         return enabled && Clicked(rect);
+    }
+
+    // sits in the title bar, pages with tabs pass no title
+    public bool Tab(int slot, string caption, string count, bool on)
+    {
+        var rect = new Rect(Panel.x + 18 + slot * (TabWidth + 6), Panel.y + 76, TabWidth, 34);
+        var lit = on || rect.Contains(Event.current.mousePosition);
+        GUI.Box(rect, "", lit ? _buttonHover : _button);
+        var inner = new Rect(rect.x + 12, rect.y, rect.width - 24, rect.height);
+        GUI.Label(inner, caption, lit ? _textLit : _text);
+        GUI.Label(inner, count, lit ? _rightLit : _right);
+        return !on && Clicked(rect);
     }
 
     public bool Button(Rect rect, string caption)
@@ -217,7 +230,7 @@ internal sealed class MenuUi
     {
         var saved = GUI.color;
         GUI.color = color;
-        GUI.DrawTexture(rect, _solid);
+        Hud.Texture(rect, _solid);
         GUI.color = saved;
     }
 

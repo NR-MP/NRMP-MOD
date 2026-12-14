@@ -53,6 +53,7 @@ public class NetBehaviour : MonoBehaviour
     public static int Port;
     public static string JoinKey;
     public static bool SpawnRealCars;
+    public static bool PredictCars;
     public static RCC_CarControllerV3 LocalCar;
 
     private readonly NetDataWriter _writer = new();
@@ -86,6 +87,7 @@ public class NetBehaviour : MonoBehaviour
     private bool _myHasPicture;
     private int _sentCar;
     private byte[] _sentPaint;
+    private byte[] _sentFinish;
     private byte[] _sentBuild;
     private byte[] _sentStats;
     private string _sentMap;
@@ -158,6 +160,14 @@ public class NetBehaviour : MonoBehaviour
     private byte _sentRace = Protocol.NoRacer;
     private float _welcomedAt;
     private readonly NetStats _stats = new();
+    private readonly StatusLine _statusLine = new();
+    private string _bar;
+    private GUIContent _barContent;
+    private string _barDrawn;
+    private string _barStatus;
+    private int _barPlayers = -1;
+    private float _barWidth;
+    private Func<Remote, bool> _isParked;
 
     private void Start()
     {
@@ -199,6 +209,7 @@ public class NetBehaviour : MonoBehaviour
         _teleports = new Teleports(Log, _parking.Leave, text => _chat.AddNotice(text));
         _crash = new CrashGuard(Log, text => _chat.AddNotice(text));
         _hits = new CarHits(Log, SendHit);
+        _isParked = IsParked;
         _maps = new Maps(Log, _teleports, text => _chat.AddNotice(text)) { Changed = () => { _crash.Reset(); UpdateScene(); } };
         _signals = new CarSignals(Log);
         _duel = new Duel(Log, _remotes, text => _chat.AddNotice(text));
@@ -225,13 +236,16 @@ public class NetBehaviour : MonoBehaviour
             var free = !InPersonalScene && !_teleports.Busy && !_maps.Busy && _maps.Current == null && GodConstant.Instance?.scene_currentType == GodConstant.Scene_currentType.FREEROAM;
             _crash.FixedTick(_car, free);
             if (!InPersonalScene)
-                _hits.FixedTick(_car, _remotes.Values, r => _parking.Inside && _parking.TryGetSpace(r.Id, out _));
+                _hits.FixedTick(_car, _remotes.Values, _isParked);
         }
         catch (Exception e)
         {
             Log.LogError(e);
         }
     }
+
+    [HideFromIl2Cpp]
+    private bool IsParked(Remote remote) => _parking.Inside && _parking.TryGetSpace(remote.Id, out _);
 
     private void OnDestroy() => _net?.Stop();
 
@@ -298,7 +312,9 @@ public class NetBehaviour : MonoBehaviour
             foreach (var remote in _remotes.Values)
             {
                 var i = remote.Interp;
-                Log.LogInfo($"Health: {remote.Name} latency {i.LatencyMs:F0} ms, newest state {i.LeadMs:F0} ms old, ran out {i.RanOut}, pops {i.Pops}, resyncs {i.Resyncs}");
+                var timing = PredictCars ? $"latency {i.LatencyMs:F0} ms, newest state {i.LeadMs:F0} ms old" : $"delay {i.TargetDelayMs:F0} ms";
+                if (remote.Shown)
+                    Log.LogInfo($"Health: {remote.Name} {timing}, ran out {i.RanOut}, pops {i.Pops}, resyncs {i.Resyncs}");
                 i.ResetCounts();
             }
             stats.Reset();
@@ -359,6 +375,7 @@ public class NetBehaviour : MonoBehaviour
         _maps.Tick(_car);
         _call.Tick(_parking, _scene, _myId, _remotes.Values, _menu.IsOpen || _chat.IsTyping);
         _hideUi.Tick(_menu.IsOpen || _chat.IsTyping);
+        _statusLine.Tick(_online ? Bar() : null);
         _chat.Muted = _hideUi.Hidden;
         _doors.Tick(_car, _menu.IsOpen || _chat.IsTyping || personal || _race.Racing, _remotes.Values);
         if (_welcomed && _doors.Open != _sentDoors)
@@ -464,6 +481,7 @@ public class NetBehaviour : MonoBehaviour
     [HideFromIl2Cpp]
     private void RemoveRemote(Remote remote)
     {
+        remote.Left = true;
         RemovePlaceholder(remote);
         _cars.Forget(remote);
         _doors.Forget(remote);
@@ -631,6 +649,14 @@ public class NetBehaviour : MonoBehaviour
     {
         if (_car.carLocal == null)
             return;
+#if URP
+        var finish = CarPaint.ReadFinish(_car.carLocal);
+        if (_sentFinish == null || !finish.SequenceEqual(_sentFinish))
+        {
+            _sentFinish = finish;
+            SendBlob(BlobKind.Finish, finish);
+        }
+#endif
         var paint = CarPaint.Read(_car.carLocal);
         if (_sentPaint != null && (paint.SequenceEqual(_sentPaint) || Time.unscaledTime < _paintSentAt + PaintGapSeconds))
             return;
@@ -661,15 +687,15 @@ public class NetBehaviour : MonoBehaviour
         if (car == null)
             return;
         var now = CarPaint.Read(car);
-        if (remote.PaintedCar == remote.Car && ReferenceEquals(remote.PaintedFrom, remote.Paint) && remote.PaintedRead != null
-            && now.SequenceEqual(remote.PaintedRead))
+        var same = remote.PaintedCar == remote.Car && ReferenceEquals(remote.PaintedFrom, remote.Paint)
+            && ReferenceEquals(remote.PaintedFinish, remote.Finish);
+        if (same && remote.PaintedRead != null && now.SequenceEqual(remote.PaintedRead))
             return;
-        var again = remote.PaintedCar == remote.Car && ReferenceEquals(remote.PaintedFrom, remote.Paint);
-        if (remote.PaintedCar == remote.Car && Time.unscaledTime < remote.RepaintAt)
+        if (remote.PaintedCar == remote.Car && Time.unscaledTime < remote.RepaintAt && ReferenceEquals(remote.PaintedFinish, remote.Finish))
             return;
         try
         {
-            CarPaint.Apply(god, car, remote.Paint);
+            CarPaint.Apply(god, car, remote.Paint, remote.Finish);
         }
         catch (System.Exception e)
         {
@@ -679,10 +705,11 @@ public class NetBehaviour : MonoBehaviour
         }
         remote.PaintedCar = remote.Car;
         remote.PaintedFrom = remote.Paint;
+        remote.PaintedFinish = remote.Finish;
         remote.RepaintAt = Time.unscaledTime + PaintGapSeconds;
         remote.PaintedRead = CarPaint.Read(car);
         remote.LiveryCar = null;
-        Log.LogInfo($"Painted {remote.Name}'s car {car.carPaint?.main_colour}{(again ? ", the game had changed it" : "")}{(remote.PaintedRead.SequenceEqual(remote.Paint) ? "" : ", reads back different")}");
+        Log.LogInfo($"Painted {remote.Name}'s car {car.carPaint?.main_colour}{(same ? ", the game had changed it" : "")}{(remote.PaintedRead.SequenceEqual(remote.Paint) ? "" : ", reads back different")}");
     }
 
     private void SendChat(string text)
@@ -979,7 +1006,7 @@ public class NetBehaviour : MonoBehaviour
         var ping = _peer != null ? _peer.Ping : 0;
         foreach (var remote in _remotes.Values)
         {
-            remote.Interp.Predict = true;
+            remote.Interp.Predict = PredictCars;
             // older clients don't share theirs, mine is the best guess
             remote.Interp.LatencyMs = ping + (_pings.TryGetValue(remote.Id, out var theirs) ? theirs : ping);
             var visible =!personal && remote.Interp.HasData && (remote.Interp.Scene == _scene || _race.IsRival(remote) || _spectate.Watches(remote))
@@ -1121,6 +1148,18 @@ public class NetBehaviour : MonoBehaviour
         return _placeholderMaterial;
     }
 
+    private string Bar()
+    {
+        var players = _remotes.Count + (_welcomed ? 1 : 0);
+        if (_bar == null || players != _barPlayers || !ReferenceEquals(_status, _barStatus))
+        {
+            _barStatus = _status;
+            _barPlayers = players;
+            _bar = $"NRMP   {_status}   players {players}   Unofficial fan mod, not affiliated with PlanetJem".ToUpperInvariant();
+        }
+        return _bar;
+    }
+
     private void OnGUI()
     {
         var start = _health.Start();
@@ -1147,17 +1186,25 @@ public class NetBehaviour : MonoBehaviour
 
             if (Event.current.type != EventType.Repaint || _hideUi?.Hidden == true)
                 return;
-            // centred, game's debug text is top left
-            if (_online)
+            // only when the game's version text wasn't there to copy
+            if (_online && !_statusLine.Shown)
             {
-                var bar = new GUIContent($"NRMP: {_status} | players {_remotes.Count + (_welcomed ? 1 : 0)} | Unofficial fan mod, not affiliated with PlanetJem");
-                var width = GUI.skin.label.CalcSize(bar).x + 8f;
-                GUI.Label(new Rect((Screen.width - width) / 2f, 10, width, 24), bar);
+                var bar = Bar();
+                if (_barContent == null || !ReferenceEquals(_barDrawn, bar))
+                {
+                    _barDrawn = bar;
+                    _barContent = new GUIContent(bar);
+                    _barWidth = GUI.skin.label.CalcSize(_barContent).x + 8f;
+                }
+                var color = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, 0.5f);
+                GUI.Label(new Rect((Screen.width - _barWidth) / 2f, Screen.height - 56, _barWidth, 24), _barContent);
+                GUI.color = color;
             }
             Hud.Banner(_duel?.Banner, 0);
             Hud.Banner(_spectate?.Banner, 1);
             var camera = Camera.main;
-            if (camera == null || TagsHidden())
+            if (camera == null || _menu?.IsOpen == true || TagsHidden())
                 return;
             foreach (var remote in _remotes.Values)
             {
@@ -1252,7 +1299,7 @@ public class NetBehaviour : MonoBehaviour
 
         public void OnPeerDisconnected(NetPeer peer, DisconnectInfo info)
         {
-            if (info.Reason == DisconnectReason.ConnectionRejected && info.AdditionalData.AvailableBytes > 0)
+            if (info.Reason is DisconnectReason.ConnectionRejected or DisconnectReason.RemoteConnectionClose && info.AdditionalData.AvailableBytes > 0)
             {
                 var reason = (RejectReason)info.AdditionalData.GetByte();
                 _owner._status = $"rejected: {reason}";
@@ -1263,6 +1310,8 @@ public class NetBehaviour : MonoBehaviour
                     RejectReason.WrongKey => "The server doesn't know your JoinKey. Run /key in the NRMP Discord for your own",
                     RejectReason.NoRole => "Your Discord account doesn't have the player role, ask in the NRMP Discord",
                     RejectReason.Banned => "You're banned from this server",
+                    RejectReason.Replaced => "Another game joined with your account, so this one went offline. Go online again to take it back",
+                    RejectReason.Kicked => "You were kicked, so this game went offline. Go online again to rejoin",
                     _ => null,
                 };
                 if (why != null)
@@ -1280,6 +1329,7 @@ public class NetBehaviour : MonoBehaviour
             _owner._liveries.Reset();
             _owner._sentCar = 0;
             _owner._sentPaint = null;
+            _owner._sentFinish = null;
             _owner._sentBuild = null;
             _owner._sentStats = null;
             _owner._sentMap = null;
@@ -1499,6 +1549,10 @@ public class NetBehaviour : MonoBehaviour
                 remote.Duel = DuelState.Read(blob);
             else if (kind == BlobKind.Race)
                 remote.RaceRival = blob.Length > 0 ? blob[0] : Protocol.NoRacer;
+#if URP
+            else if (kind == BlobKind.Finish && CarPaint.ValidFinish(blob) && (remote.Finish == null || !blob.SequenceEqual(remote.Finish)))
+                remote.Finish = blob;
+#endif
         }
 
         // the same car sent again changes nothing, it only gets rebuilt when the owner actually changed it

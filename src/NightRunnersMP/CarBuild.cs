@@ -338,7 +338,8 @@ internal sealed class RemoteBuilds
     {
         if (!_catalogAsked)
         {
-            _parent = UnityEngine.Object.FindObjectOfType<CarParent>();
+            if (_parent == null)
+                _parent = UnityEngine.Object.FindObjectOfType<CarParent>();
             // a spawn fills the same fields, one finishing during this load hands me its car's catalogs
             if (_parent == null || _parent.loading_custom || Spawning())
                 return;

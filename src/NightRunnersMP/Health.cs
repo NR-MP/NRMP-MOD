@@ -2,7 +2,9 @@ using System;
 using System.Diagnostics;
 using UnityEngine;
 using UnityEngine.Profiling;
+#if !URP
 using UnityEngine.Scripting;
+#endif
 
 namespace NightRunnersMP;
 
@@ -44,6 +46,9 @@ internal sealed class Health
         }
     }
 
+#if URP
+    public string GameCollector => "unknown";
+#else
     public string GameCollector
     {
         get
@@ -58,6 +63,7 @@ internal sealed class Health
             }
         }
     }
+#endif
 
     public long Start()
     {

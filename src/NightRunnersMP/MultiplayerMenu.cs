@@ -12,7 +12,9 @@ namespace NightRunnersMP;
 // F7, mouse driven. game keys and mouse off while open. have to ask the game's cursor system for a free cursor or it relocks every frame
 internal sealed class MultiplayerMenu
 {
-    private enum Page { Home, Rooms, Teleport, TeleportPlayers, Crew, Players, Cars, Profile, Settings }
+    private enum Page { Home, Teleport, Crew, Players, Cars, Profile, Settings }
+
+    private enum Tab { Places, Players, Maps }
 
     private const KeyCode ToggleKey = KeyCode.F7;
     private const int CursorPriority = 1000;
@@ -22,7 +24,6 @@ internal sealed class MultiplayerMenu
     private const float AvatarIndent = 58f;
 
     private static readonly Color ScreenDim = new(0f, 0f, 0f, 0.5f);
-    // rooms are parked for now, maps sit in teleport
     private static readonly Page[] Destinations = { Page.Teleport, Page.Cars, Page.Crew, Page.Players, Page.Profile, Page.Settings };
 
     private readonly ManualLogSource _log;
@@ -43,6 +44,8 @@ internal sealed class MultiplayerMenu
     private Il2CppSystem.IDisposable _cursor;
     private bool _open;
     private Page _page;
+    private Tab _tab;
+    private bool _roaming;
     private int _selected;
     private int _listPage;
     private int _pageCount = 1;
@@ -101,6 +104,7 @@ internal sealed class MultiplayerMenu
                 SetOpen(false);
             return;
         }
+        ReadCar(car);
         var e = Event.current;
         if (e.type == EventType.KeyDown && e.keyCode == ToggleKey && !blocked)
         {
@@ -131,7 +135,6 @@ internal sealed class MultiplayerMenu
         _builtFrame = Time.frameCount;
         try
         {
-            ReadCar(car);
             var players = remotes.Count + 1;
             _ui.DrawFrame(PageTitle, PageSection, PageHint, _listPage + 1, _pageCount);
             _ui.DrawStatus(players, Protocol.MaxPlayers, Ping, _carName, _carSpec);
@@ -143,14 +146,8 @@ internal sealed class MultiplayerMenu
                 case Page.Home:
                     DrawHome(myName, players);
                     break;
-                case Page.Rooms:
-                    DrawRooms(remotes);
-                    break;
                 case Page.Teleport:
-                    DrawTeleport(remotes);
-                    break;
-                case Page.TeleportPlayers:
-                    DrawTeleportPlayers(remotes);
+                    DrawTeleport(remotes, car);
                     break;
                 case Page.Crew:
                     DrawCrew(remotes);
@@ -184,24 +181,26 @@ internal sealed class MultiplayerMenu
 
     private string PageTitle => _page switch
     {
-        Page.Rooms => "Select a room",
         Page.Crew => _crews.Mine != null ? _crews.Mine.Name : "Start or join a crew",
         Page.Players => "Players on this server",
         Page.Cars => "Select a car",
-        Page.Teleport => "Select a place",
-        Page.TeleportPlayers => "Select a player",
+        Page.Teleport => "",
         Page.Profile => "Your profile",
         Page.Settings => "Settings",
         _ => "Select a destination",
     };
 
-    private string PageSection => _page == Page.Home ? "MAIN MENU" : _page == Page.Rooms ? "SERVER BROWSER" : _page == Page.TeleportPlayers ? "TELEPORT" : _page.ToString().ToUpperInvariant();
+    private string MapName => _maps.Current?.Name ?? "Ikaho";
+
+    private string PageSection => _page == Page.Home ? "MAIN MENU" : _page == Page.Teleport ? $"TELEPORT  ·  {MapName.ToUpperInvariant()}" : _page.ToString().ToUpperInvariant();
 
     private string PageHint => _page switch
     {
-        Page.Rooms => _maps.Status.Length > 0 ? _maps.Status : "Drop maps into the game's Maps folder. Everyone needs the same files to meet.",
-        Page.Teleport or Page.TeleportPlayers when _race.Busy => "Finish your race first.",
+        Page.Teleport when _race.Busy => "Finish your race first.",
         Page.Teleport when _maps.Status.Length > 0 => _maps.Status,
+        Page.Teleport when _tab == Tab.Maps => "Maps go in the game's Maps folder. Everyone needs the same files to meet.",
+        Page.Teleport when _tab == Tab.Players => $"Players on {MapName} only. You land behind their car.",
+        Page.Teleport => $"Places on {MapName} only. Click a place, click again to go.",
         Page.Cars => "Click a car, then add it to your garage.",
         Page.Crew when _crews.Mine == null => "Type a name to start a crew.",
         Page.Settings => "Only changes your own game.",
@@ -227,7 +226,7 @@ internal sealed class MultiplayerMenu
             if (_page == Page.Home)
                 SetOpen(false);
             else
-                Open(_page == Page.TeleportPlayers ? Page.Teleport : Page.Home);
+                Open(Page.Home);
         }
         if (_ui.SoftKey(1, "Next page", false, _pageCount > 1))
             _listPage = (_listPage + 1) % _pageCount;
@@ -275,8 +274,7 @@ internal sealed class MultiplayerMenu
             _ui.RowNumber(rect, i + 1);
             var (title, subtitle, right) = Destinations[i] switch
             {
-                Page.Rooms => ("ROOMS", _maps.Current?.Name ?? "Server browser", null),
-                Page.Teleport => ("TELEPORT", _maps.Current?.Name ?? "Places, maps and players", null),
+                Page.Teleport => ("TELEPORT", _maps.Current?.Name ?? "Places, players and maps", null),
                 Page.Crew => ("CREW", _crews.Mine?.Name ?? "No crew yet", null),
                 Page.Players => ("PLAYERS", "Everyone on this server", $"{players:00}/{Protocol.MaxPlayers}"),
                 Page.Settings => ("SETTINGS", "Your game", null),
@@ -288,43 +286,59 @@ internal sealed class MultiplayerMenu
     }
 
     // haruna first, then my maps, then maps others are on that i can't join
-    private void DrawRooms(ICollection<Remote> remotes)
+    private void ListMaps(ICollection<Remote> remotes)
     {
         var here = _maps.Current?.Hash ?? "";
         var rooms = _rooms;
-        if (_fresh)
+        rooms.Clear();
+        rooms.Add(("Ikaho", "Mount Haruna  ·  Base game", "", null, 0));
+        rooms.AddRange(_maps.Installed.Select(m => (m.Name, Credit(m), m.Hash, m, 0)));
+        foreach (var group in remotes.Where(r => rooms.All(room => room.Hash != r.MapHash)).GroupBy(r => r.MapHash))
         {
-            rooms.Clear();
-            rooms.Add(("NIGHT-RUNNERS MULTIPLAYER", "Mount Haruna  ·  PA hub  ·  Free drive", "", null, 0));
-            rooms.AddRange(_maps.Installed.Select(m => (m.Name.ToUpperInvariant(), m.Author.Length > 0 ? $"Custom map by {m.Author}" : "Custom map", m.Hash, m, 0)));
-            foreach (var group in remotes.Where(r => rooms.All(room => room.Hash != r.MapHash)).GroupBy(r => r.MapHash))
-            {
-                var first = group.First();
-                var otherVersion = _maps.Installed.Any(m => m.Id == first.MapId);
-                rooms.Add((first.MapName.ToUpperInvariant(), otherVersion ? "OTHER VERSION, you need the same files" : "NOT INSTALLED", group.Key, null, 0));
-            }
-            for (var i = 0; i < rooms.Count; i++)
-            {
-                var room = rooms[i];
-                room.Count = remotes.Count(r => r.MapHash == room.Hash) + (here == room.Hash ? 1 : 0);
-                rooms[i] = room;
-            }
+            var first = group.First();
+            var otherVersion = _maps.Installed.Any(m => m.Id == first.MapId);
+            rooms.Add((first.MapName, otherVersion ? "OTHER VERSION, you need the same files" : "NOT INSTALLED", group.Key, null, 0));
         }
-
-        if (_selected < rooms.Count && !_race.Busy && !_maps.Busy && !_teleports.Busy && rooms[_selected].Hash != here)
+        for (var i = 0; i < rooms.Count; i++)
         {
-            var room = rooms[_selected];
-            if (room.Map != null)
-                (_primary, _primaryAction) = ("Travel", () => EnterMap(room.Map));
+            var room = rooms[i];
+            room.Count = remotes.Count(r => r.MapHash == room.Hash) + (here == room.Hash ? 1 : 0);
+            rooms[i] = room;
+        }
+    }
+
+    private static string Credit(CustomMap map)
+    {
+        var credit = map.Author.Length > 0 ? $"Custom map by {map.Author}" : "Custom map";
+        return map.Converter.Length > 0 ? $"{credit}  ·  Converted by {map.Converter}" : credit;
+    }
+
+    private void DrawMaps()
+    {
+        var here = _maps.Current?.Hash ?? "";
+        var rooms = _rooms;
+        void Pick(int i)
+        {
+            var room = rooms[i];
+            if (_race.Busy || _maps.Busy || _teleports.Busy || room.Hash == here)
+                return;
+            if (room.Map != null && !_maps.OnPort)
+                EnterMap(room.Map);
             else if (room.Hash.Length == 0)
-                (_primary, _primaryAction) = ("Travel", BackToHaruna);
+                BackToHaruna();
+        }
+        if (_selected < rooms.Count && !_race.Busy && !_maps.Busy && !_teleports.Busy && rooms[_selected].Hash != here
+            && (rooms[_selected].Hash.Length == 0 || rooms[_selected].Map != null && !_maps.OnPort))
+        {
+            var picked = _selected;
+            (_primary, _primaryAction) = ("Travel", () => Pick(picked));
         }
         DrawList(MenuUi.List, rooms.Count, (rect, i) =>
         {
             var room = rooms[i];
             _ui.RowNumber(rect, i + 1);
             _ui.RowText(rect, room.Title, here == room.Hash ? $"{room.Subtitle}  ·  YOU ARE HERE" : room.Subtitle, $"{room.Count:00}/{Protocol.MaxPlayers}");
-        });
+        }, Pick);
     }
 
     private void EnterMap(CustomMap map)
@@ -346,71 +360,90 @@ internal sealed class MultiplayerMenu
         var map = _maps.Current?.Hash ?? "";
         var road = SceneId.FromName(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name);
         _here.Clear();
-        _here.AddRange(remotes.Where(r => !r.IsBot && r.Interp.HasData && r.MapHash == map)
-            .Select(r => _teleports.ToPlayer(r, _locate, map.Length == 0 && r.Interp.Scene != road, map.Length > 0)));
+        foreach (var remote in remotes.Where(r => !r.IsBot && r.Interp.HasData && r.MapHash == map))
+        {
+            var atPa = map.Length == 0 && remote.Interp.Scene != road;
+            var place = _teleports.ToPlayer(remote, _locate, atPa, map.Length > 0);
+            place.Kind = remote.Racing ? "IN A RACE" : remote.Spectating ? "WATCHING A RACE" : atPa ? "AT A PA" : "ON THE ROAD";
+            _here.Add(place);
+        }
         return _here;
     }
 
-    // players get their own page, 32 of them would push every place off this one
-    private void DrawTeleport(ICollection<Remote> remotes)
+    private void DrawTeleport(ICollection<Remote> remotes, RCC_CarControllerV3 car)
     {
+        var players = PlayersHere(remotes);
         var rows = _teleportRows;
         if (_fresh)
         {
+            ListMaps(remotes);
             rows.Clear();
-            rows.Add(new() { Name = "Players", Kind = $"{PlayersHere(remotes).Count:00} HERE" });
-            // way out for when the game won't give you the get in prompt
             var god = GodConstant.Instance;
+            _roaming = god != null && god.scene_currentType == GodConstant.Scene_currentType.FREEROAM;
+            // way out for when the game won't give you the get in prompt
             if (god != null && god.scene_currentType == GodConstant.Scene_currentType.MEETSPOT)
                 rows.Add(new() { Name = "Leave PA", Kind = "EXIT", Run = () => _teleports.LeavePa() });
             rows.AddRange(_places);
         }
-        DrawPlaces(rows, 1);
+        DrawTab(Tab.Places, "PLACES", rows.Count);
+        DrawTab(Tab.Players, "PLAYERS", players.Count);
+        DrawTab(Tab.Maps, "MAPS", _rooms.Count);
+        if (_tab == Tab.Maps)
+            DrawMaps();
+        else if (_tab == Tab.Players)
+            DrawPlaces(players, car, $"Nobody else is on {MapName} right now.");
+        else
+            DrawPlaces(rows, car, "");
     }
 
-    private void DrawTeleportPlayers(ICollection<Remote> remotes) => DrawPlaces(PlayersHere(remotes), 0);
+    private void DrawTab(Tab tab, string label, int count)
+    {
+        if (!_ui.Tab((int)tab, label, $"{count:00}", _tab == tab))
+            return;
+        _tab = tab;
+        _selected = 0;
+        _listPage = 0;
+    }
 
-    // the first opensPages rows open a page instead of going anywhere
-    private void DrawPlaces(List<Teleports.Place> rows, int opensPages)
+    private void DrawPlaces(List<Teleports.Place> rows, RCC_CarControllerV3 car, string empty)
     {
         var free = !_race.Busy && !_teleports.Busy && !_maps.Busy;
         void Pick(int i)
         {
-            if (i < opensPages)
-                Open(Page.TeleportPlayers);
-            else if (free)
+            if (free)
                 Travel(rows[i]);
         }
-        if (_selected < rows.Count && (free || _selected < opensPages))
+        if (_selected < rows.Count && free)
         {
             var picked = _selected;
-            _primary = picked < opensPages ? "Open" : "Teleport";
+            _primary = "Teleport";
             _primaryAction = () => Pick(picked);
         }
+        if (rows.Count == 0)
+            GUI.Label(new Rect(MenuUi.List.x + 14, MenuUi.List.y, MenuUi.List.width - 28, RowHeight), empty, _ui.Text);
         DrawList(MenuUi.List, rows.Count, (rect, i) =>
         {
             _ui.RowNumber(rect, i + 1);
-            _ui.RowText(rect, rows[i].Name, rows[i].Kind);
+            _ui.RowText(rect, rows[i].Name, rows[i].Kind, Far(rows[i], car));
         }, Pick);
     }
 
-    // anything not on this map is back on the mountain
+    // car sits in the PA's own scene while parked there, nothing to measure against
+    private string Far(Teleports.Place place, RCC_CarControllerV3 car)
+    {
+        if (!_roaming || car == null || place.Pose == null || !place.Pose(out var position, out _))
+            return "";
+        var metres = Vector3.Distance(position, car.transform.position);
+        return metres < 1000f ? $"{metres:0} m" : $"{metres / 1000f:0.0} km";
+    }
+
     private void Travel(Teleports.Place place)
     {
         SetOpen(false);
         if (place.Run != null)
-        {
             place.Run();
-            return;
-        }
-        if (!place.Direct && _maps.Current is { Port: false })
-        {
-            _maps.Leave(place);
-            return;
-        }
-        if (!place.Direct)
-            _maps.Leave();
-        _teleports.Go(place);
+        else
+            _teleports.Go(place);
     }
 
     private void DrawSettings()
@@ -679,19 +712,27 @@ internal sealed class MultiplayerMenu
     private void Open(Page page)
     {
         _page = page;
-        if (page == Page.Rooms)
-            _maps.Scan();
         if (page == Page.Teleport)
         {
+            _tab = Tab.Places;
             _maps.Scan();
-            _places = _maps.Places();
-            if (!_maps.OnPort)
-                _places.AddRange(_teleports.Places());
+            _places = _maps.Current != null ? _maps.Places() : NearestFirst(_teleports.Places());
         }
         _selected = 0;
         _listPage = 0;
         _pageCount = 1;
         _builtFrame = -1;
+    }
+
+    // PAs on top, each kind closest first
+    private List<Teleports.Place> NearestFirst(List<Teleports.Place> places)
+    {
+        var car = _carShown;
+        if (car == null || GodConstant.Instance?.scene_currentType != GodConstant.Scene_currentType.FREEROAM)
+            return places;
+        var from = car.transform.position;
+        var far = places.ToDictionary(p => p, p => p.Pose(out var at, out _) ? (at - from).sqrMagnitude : float.MaxValue);
+        return places.OrderBy(p => p.Kind == "PA" ? "" : p.Kind, StringComparer.Ordinal).ThenBy(p => far[p]).ToList();
     }
 
     private void HandleKey(Event e)
