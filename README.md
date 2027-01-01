@@ -12,7 +12,7 @@ Source of the NRMP mod. Made by MILLIYEN. BY MODDERS FOR MODDERS.
 <img src="https://img.shields.io/badge/admin-not%20needed-2EA043?style=flat-square" alt="No admin needed">
 </div>
 
-BepInEx 6 IL2CPP(Built with help from Claude (Anthropic), which assisted with the IL2CPP interop work) mod for Night Runners Private Alpha 3.4.7. For 3.3.8 and 3.3.12 there is [0.2.0](../../releases/tag/v0.20). Unofficial fan mod, not affiliated with PlanetJem.
+BepInEx 6 IL2CPP(Built with help from Claude (Anthropic), which assisted with the IL2CPP interop work) mod for Night Runners Private Alpha. Unofficial fan mod, not affiliated with PlanetJem.
 This is just the mod. The server isn't in here.
 
 - `src/NightRunnersMP`: the mod
