@@ -12,6 +12,9 @@ public enum CrewAction : byte
     Leave = 5,
     Kick = 6,
     Colour = 7,
+    Promote = 8,
+    Disband = 9,
+    Rename = 10,
 }
 
 public sealed class CrewMember
@@ -21,6 +24,10 @@ public sealed class CrewMember
 
     // slot while online, else -1. set when the list goes out
     public int Slot = -1;
+
+    // prestige counted in, from CrewStats
+    public int Rep;
+    public byte Prestige;
 }
 
 // lives on the server by name, outlasts everyone being offline. first member leads
@@ -31,6 +38,58 @@ public sealed class CrewInfo
     public List<string> Invited = new();
     // 0xRRGGBB, 0 = none picked. not in the list message, older mods read that
     public int Colour;
+
+    public int Rep;
+    public int Wins;
+    public int Losses;
+    public bool HasStats;
+
+    public static void WriteStats(NetDataWriter w, List<CrewInfo> crews)
+    {
+        w.Put((ushort)crews.Count);
+        foreach (var crew in crews)
+        {
+            w.Put(crew.Name);
+            w.Put(crew.Rep);
+            w.Put(crew.Wins);
+            w.Put(crew.Losses);
+            w.Put((ushort)crew.Members.Count);
+            foreach (var member in crew.Members)
+            {
+                w.Put(member.Rep);
+                w.Put(member.Prestige);
+            }
+        }
+    }
+
+    // a list that changed since is left alone, its own stats follow
+    public static void ReadStats(NetDataReader r, List<CrewInfo> crews)
+    {
+        for (var c = r.GetUShort(); c > 0; c--)
+        {
+            var name = r.GetString();
+            var crew = crews.Find(known => known.Name == name);
+            int rep = r.GetInt(), wins = r.GetInt(), losses = r.GetInt();
+            var members = r.GetUShort();
+            var fits = crew != null && crew.Members.Count == members;
+            if (fits)
+            {
+                crew.Rep = rep;
+                crew.Wins = wins;
+                crew.Losses = losses;
+                crew.HasStats = true;
+            }
+            for (var m = 0; m < members; m++)
+            {
+                var memberRep = r.GetInt();
+                var prestige = r.GetByte();
+                if (!fits)
+                    continue;
+                crew.Members[m].Rep = memberRep;
+                crew.Members[m].Prestige = prestige;
+            }
+        }
+    }
 
     public static void WriteColours(NetDataWriter w, List<CrewInfo> crews)
     {

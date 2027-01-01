@@ -82,7 +82,7 @@ internal sealed class RemoteSound
             Wake(turbo.bovSource);
             Wake(turbo.bovTailSource);
         }
-        NetBehaviour.Log.LogInfo($"Engine sound for {remote.Name}: engine script {engine != null}, turbo script {turbo != null}");
+        NetBehaviour.Log.LogDebug($"Engine sound for {remote.Name}: engine script {engine != null}, turbo script {turbo != null}");
     }
 
     private static void Wake(AudioSource source)

@@ -49,6 +49,11 @@ internal sealed class MapSpot
 
 internal sealed class Maps
 {
+#if GAME_ONLINE
+    public const string MenuPath = MapScreen.Path;
+#else
+    public const string MenuPath = "F7, Teleport";
+#endif
     private const string FolderName = "Maps";
     private const string Manifest = "map.json";
     private const float LeaveSeconds = 1.5f;
@@ -64,7 +69,7 @@ internal sealed class Maps
     private const string SpawnName = "NRMP map spawn";
     private const string GarageNotice = "Drive out of the garage first";
     private const string Readme =
-        "Each map gets its own folder in here, with its map.json and bundles. It shows up in game under F7, Teleport.\n"
+        "Each map gets its own folder in here, with its map.json and bundles. It shows up in game under " + MenuPath + ".\n"
         + "You only see each other on a map if everyone has the same files.\n";
 
     private static readonly JsonSerializerOptions Json = new() { IncludeFields = true, PropertyNameCaseInsensitive = true, AllowTrailingCommas = true };
@@ -197,7 +202,7 @@ internal sealed class Maps
         return Convert.ToHexString(sha.ComputeHash(all)).Substring(0, 8).ToLowerInvariant();
     }
 
-    private void Step(string text) => _log.LogInfo($"Map travel: {text}");
+    private void Step(string text) => _log.LogDebug($"Map travel: {text}");
 
     public void Enter(CustomMap map)
     {
@@ -229,6 +234,7 @@ internal sealed class Maps
         if (god == null || _car == null)
             return;
         _target = map;
+        _log.LogInfo($"Going to map {map.Name}");
         if (god.scene_currentType == GodConstant.Scene_currentType.MEETSPOT)
         {
             _leftPa = false;
@@ -570,7 +576,7 @@ internal sealed class Maps
             return;
         _stage = Stage.Idle;
         Status = "";
-        Step($"7 loading screen gone, on {Current?.Name}");
+        _log.LogInfo($"On map {Current?.Name}");
     }
 
     private void StartReturn()
@@ -646,7 +652,7 @@ internal sealed class Maps
         OriginGuard.On = false;
         _stage = Stage.Idle;
         Status = "";
-        Step("R6 loading screen gone, back on Haruna");
+        _log.LogInfo("Back on Haruna");
         if (_portNext != null)
         {
             _portUntil = Time.unscaledTime + PortWait;
@@ -713,7 +719,7 @@ internal sealed class Maps
         if (_lastAbsolute is { } was && (at - was).sqrMagnitude > JumpMeters * JumpMeters)
         {
             var reset = ResetGuard.LastAt > 0 ? $"{ResetGuard.Last} {Time.unscaledTime - ResetGuard.LastAt:F1} s ago" : "none";
-            _log.LogInfo($"Car moved {Vector3.Distance(was, at):F0} m in one frame, {was} to {at} (absolute), on {Current?.Name ?? "Haruna"}, travel {_stage}, last game reset: {reset}\n{Environment.StackTrace}");
+            _log.LogDebug($"Car moved {Vector3.Distance(was, at):F0} m in one frame, {was} to {at} (absolute), on {Current?.Name ?? "Haruna"}, travel {_stage}, last game reset: {reset}\n{Environment.StackTrace}");
         }
         _lastAbsolute = at;
     }
@@ -975,7 +981,7 @@ internal sealed class Maps
         foreach (var bundle in _bundles.Values)
             if (bundle != null)
                 bundle.Unload(true);
-        _log.LogInfo($"Map travel: {_bundles.Count} bundles unloaded");
+        _log.LogDebug($"Map travel: {_bundles.Count} bundles unloaded");
         _bundles.Clear();
     }
 

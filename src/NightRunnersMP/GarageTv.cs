@@ -20,6 +20,7 @@ internal sealed class GarageTv
     private readonly Func<bool> _readSteam;
     private readonly Func<bool> _isOnline;
     private readonly Action<bool> _setOnline;
+    private readonly Action _pickServer;
     private readonly Action _ask;
 
     private homegarageSpot _spot;
@@ -34,12 +35,13 @@ internal sealed class GarageTv
     private string _writtenMain;
     private string _writtenSub;
 
-    public GarageTv(ManualLogSource log, Func<bool> readSteam, Func<bool> isOnline, Action<bool> setOnline, Action ask)
+    public GarageTv(ManualLogSource log, Func<bool> readSteam, Func<bool> isOnline, Action<bool> setOnline, Action pickServer, Action ask)
     {
         _log = log;
         _readSteam = readSteam;
         _isOnline = isOnline;
         _setOnline = setOnline;
+        _pickServer = pickServer;
         _ask = ask;
     }
 
@@ -134,8 +136,11 @@ internal sealed class GarageTv
             if (_noSteam)
                 return;
         }
-        _log.LogInfo(online ? "Leaving multiplayer from the garage tv" : "Multiplayer from the garage tv");
-        _setOnline(!online);
+        _log.LogDebug(online ? "Leaving multiplayer from the garage tv" : "Server list from the garage tv");
+        if (online)
+            _setOnline(false);
+        else
+            _pickServer();
         UISounds.PlayFinalConfirm(true);
         _nextAsk = Time.unscaledTime + 1f;
     }

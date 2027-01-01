@@ -69,6 +69,6 @@ internal sealed class RemoteLights
         remote.LightsCar = car;
         remote.HeadlightsSeen = heads;
         var light = remote.Car.GetComponentInChildren<CarLight>(true);
-        NetBehaviour.Log.LogInfo($"Lights for {remote.Name}: low {drive.LowBeam}, high {drive.HighBeam}, car light {(light != null ? light.enabled ? "on" : "off" : "missing")}");
+        NetBehaviour.Log.LogDebug($"Lights for {remote.Name}: low {drive.LowBeam}, high {drive.HighBeam}, car light {(light != null ? light.enabled ? "on" : "off" : "missing")}");
     }
 }

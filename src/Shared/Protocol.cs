@@ -7,11 +7,25 @@ namespace NightRunnersMP.Shared;
 public static class Protocol
 {
     // bump on any change to existing messages, server rejects mismatches. new types need no bump, both sides skip unknown ones
-    public const ushort Version = 6;
+    public const ushort Version = 7;
     // older mods still get in, they just miss engine sound
     public const ushort OldestVersion = 4;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 32;
+    // rooms made by players, version 7 games only. the default room stays at MaxPlayers, older games size their tables by it
+    public const int MaxRoomPlayers = 64;
+    public const int MinRoomPlayers = 2;
+    public const ushort RoomsVersion = 7;
+    public const int MaxRoomNameLength = 32;
+    public const int RoomCodeLength = 6;
+    public const int MaxBucketLength = 32;
+    public const int MaxReasonLength = 64;
+    public const int MaxAccountLength = 24;
+    public const int MaxFlagLength = 2;
+    public const int ChatHistory = 100;
+    public const int HistoryShown = 8;
+    public const int MaxTicketLength = 512;
+    public const byte NoSlot = 255;
     public const int MaxWager = 100000000;
     public const int MaxRaceCounters = 3;
     public const int MaxRaceJumps = 3;
@@ -23,6 +37,9 @@ public static class Protocol
     public const int AvatarSide = 64;
     public const int MaxChatLength = 200;
     public const int MaxBlobBytes = 4096;
+    public const int MaxGameStateBytes = 1000;
+    public const int MaxGamePacketBytes = 16384;
+    public const byte GameChannels = 3;
     public const int MaxBlobKinds = 16;
     public const int MaxLiveryBytes = 8 * 1024 * 1024;
     public const int LiveryPartBytes = 16384;
@@ -89,6 +106,90 @@ public enum MsgType : byte
     TrafficGone = 44,
     Report = 45,
     CrewColours = 46,
+    Account = 47,
+    Queue = 48,
+    Redirect = 49,
+    RoomList = 50,
+    Rooms = 51,
+    RoomCreate = 52,
+    RoomJoin = 53,
+    RoomLeave = 54,
+    RoomState = 55,
+    RoomSet = 56,
+    RoomAction = 57,
+    VoteStart = 58,
+    VoteCast = 59,
+    VoteState = 60,
+    ChatLine = 61,
+    ChatHidden = 62,
+    ChatMute = 63,
+    ReportEx = 64,
+    SetBlock = 65,
+    Blocks = 66,
+    FriendCommand = 67,
+    Friends = 68,
+    RecentPlayers = 69,
+    Invites = 70,
+    LiveryStatus = 71,
+    LiveryRemoved = 72,
+    Rep = 73,
+    RewardClaim = 74,
+    LeaderboardWant = 75,
+    Leaderboard = 76,
+    TrialTime = 77,
+    Trials = 78,
+    MeetspotRequest = 79,
+    MeetspotReply = 80,
+    MeetspotLeave = 81,
+    MeetspotRoom = 82,
+    MeetspotPresence = 83,
+    WorldState = 84,
+    PropState = 85,
+    PropTable = 86,
+    TrafficState = 87,
+    TrafficHandoff = 88,
+    CollisionGhost = 89,
+    PlayerPlace = 90,
+    StateReport = 91,
+    RoomPings = 92,
+    RaceInvite = 93,
+    // CarStateBatch with the motion tail on every car, version 7 games get this one instead
+    CarMotionBatch = 94,
+    RoomRefused = 95,
+    SignIn = 96,
+    // the game's own packets between 3.4.6 players, passed on unread
+    GamePacket = 97,
+    // a race those packets ran. stage, rival slot, route, bet, winner slot, my time
+    GameRace = 98,
+    // the races going on in my room, with the bets on them
+    LiveRaces = 110,
+    // race id, slot i back, stake
+    Bet = 111,
+    BetSlip = 112,
+    BetPaid = 113,
+    // how the speakers of the room's earlier lines looked, just before those lines
+    ChatLook = 114,
+    // the part of the race a racer is in, to everyone else with the racer's slot in front
+    RaceStage = 115,
+    // every crew's rep and record and each member's, in the order of the crew list just before it
+    CrewStats = 130,
+    // action, crew name, route, bet, driver slots
+    Battle = 131,
+    BattleState = 132,
+    // every crew's battle rating, my crew's last battles and what battles are like here
+    CrewRatings = 133,
+    // game to server: [StatBoard]
+    StatsWant = 155,
+    // server to game: [StatBoard][count]{StatEntry}, the top and then my own line when i'm not in it
+    Stats = 156,
+    // game to server: [ModsKind] then Mine: [count]{ModPiece}, Seen: [slot][key][have it all]. server to game: [slot][count]{ModPiece}
+    CarMods = 160,
+}
+
+public enum GameRaceStage : byte
+{
+    Started = 1,
+    Ended = 2,
 }
 
 // stuff everyone should see, late joiners too. server stores and forwards blobs unread, new kind = no server change, no bump
@@ -107,6 +208,16 @@ public enum BlobKind : byte
     Race = 9,
     // what the 3.2.x paint can't carry. goes next to SetPaint, old clients skip it
     Finish = 10,
+    // crew byte + pool id of the figure i walk as, empty = any
+    Character = 11,
+    // who i borrow my head, hair, top, trousers and shoes from on foot, crew + model each, empty = as the game sends me
+    Outfit = 12,
+    // the pose i hold on foot, one byte, empty when i don't
+    Pose = 13,
+    // passenger rides: phase + the other's slot, empty when there's none
+    Ride = 14,
+    // the colour i picked for my name in chat, one byte, empty = by slot
+    ChatColour = 15,
 }
 
 public static class Signal
@@ -166,6 +277,13 @@ public enum RejectReason : byte
     Banned = 6,
     Replaced = 7,
     Kicked = 8,
+    VotedOut = 9,
+    VoteBanned = 10,
+    RoomClosed = 11,
+    Queued = 12,
+    TermsNeeded = 13,
+    AccountNeeded = 14,
+    BadTicket = 15,
 }
 
 public struct ConnectRequest
@@ -173,12 +291,34 @@ public struct ConnectRequest
     public ushort ProtocolVersion;
     public string JoinKey;
     public string Name;
+    // version 7 on, older games stop after the name and land in the default room
+    public bool HasExtras;
+    public bool Browse;
+    // runs the game's own netcode and takes GamePacket
+    public bool Native;
+    public string Flag;
+    public ushort Terms;
+    public string Room;
+    public ulong Queue;
+    // from the website, says which account this is. empty = guest
+    public string Ticket;
+
+    private const byte BrowseBit = 1;
+    private const byte NativeBit = 2;
 
     public void Write(NetDataWriter w)
     {
         w.Put(ProtocolVersion);
         w.Put(JoinKey ?? "");
         w.Put(Name ?? "");
+        if (!HasExtras)
+            return;
+        w.Put((byte)((Browse ? BrowseBit : 0) | (Native ? NativeBit : 0)));
+        w.Put(Flag ?? "");
+        w.Put(Terms);
+        w.Put(Room ?? "");
+        w.Put(Queue);
+        w.Put(Ticket ?? "");
     }
 
     public static bool TryRead(NetDataReader r, out ConnectRequest request)
@@ -186,7 +326,17 @@ public struct ConnectRequest
         request = default;
         if (!r.TryGetUShort(out request.ProtocolVersion)) return false;
         if (!r.TryGetString(out request.JoinKey)) return false;
-        return r.TryGetString(out request.Name);
+        if (!r.TryGetString(out request.Name)) return false;
+        if (r.AvailableBytes == 0)
+            return true;
+        request.HasExtras = true;
+        if (!r.TryGetByte(out var bits)) return false;
+        request.Browse = (bits & BrowseBit) != 0;
+        request.Native = (bits & NativeBit) != 0;
+        if (!Wire.TryText(r, Protocol.MaxFlagLength, out request.Flag)) return false;
+        if (!r.TryGetUShort(out request.Terms)) return false;
+        if (!Wire.TryText(r, Protocol.RoomCodeLength, out request.Room)) return false;
+        return r.TryGetULong(out request.Queue) && Wire.TryText(r, Protocol.MaxTicketLength, out request.Ticket);
     }
 }
 
@@ -211,6 +361,49 @@ public struct CarState
     public short RearWheelRpm;
     public byte Slip;
     public byte Smoke;
+    public ushort Sequence;
+    public Vector3 AngularVelocity;
+    public byte Brake;
+    public uint Flags;
+
+    public const int MotionSize = 2 + 3 + 1 + 4;
+    public const float AngularStep = 0.1f;
+
+    public const uint HandbrakeFlag = 1;
+    public const uint EngineFlag = 2;
+    public const uint NosFlag = 4;
+    public const uint LaunchFlag = 8;
+    public const uint NeonFlag = 16;
+    public const uint PlacingFlag = 32;
+    public const uint JustPlacedFlag = 64;
+    public const uint InteriorLightFlag = 128;
+    public const uint AfkFlag = 256;
+    public const uint StrobeFlag = 512;
+    public const uint TrafficHeldFlag = 1024;
+    public const uint SpinningLightFlag = 2048;
+
+    public bool Afk => (Flags & AfkFlag) != 0;
+
+    // after the drive data, version 7 games only
+    public void WriteMotion(NetDataWriter w)
+    {
+        w.Put(Sequence);
+        w.Put(PackAngular(AngularVelocity.X));
+        w.Put(PackAngular(AngularVelocity.Y));
+        w.Put(PackAngular(AngularVelocity.Z));
+        w.Put(Brake);
+        w.Put(Flags);
+    }
+
+    public void ReadMotion(NetDataReader r)
+    {
+        Sequence = r.GetUShort();
+        AngularVelocity = new Vector3(r.GetSByte() * AngularStep, r.GetSByte() * AngularStep, r.GetSByte() * AngularStep);
+        Brake = r.GetByte();
+        Flags = r.GetUInt();
+    }
+
+    private static sbyte PackAngular(float v) => (sbyte)Math.Clamp(MathF.Round(v / AngularStep), sbyte.MinValue, sbyte.MaxValue);
 
     public const byte SmokeFront = 1;
     public const byte SmokeRear = 2;

@@ -259,7 +259,7 @@ internal sealed class CarHits
         var kick = Mathf.Min(impulse / body.mass, MaxKick);
         body.AddForce(direction.normalized * kick, ForceMode.VelocityChange);
         bump.Pushed += impulse;
-        _log.LogInfo($"Car hit: {kick:F1} m/s");
+        _log.LogDebug($"Car hit: {kick:F1} m/s");
     }
 
     // slow and still inside each other, ease apart. half each when the other game does its half

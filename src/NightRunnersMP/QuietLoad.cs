@@ -36,7 +36,7 @@ internal static class QuietLoad
         {
             _before = Application.backgroundLoadingPriority;
             if (!_logged)
-                NetBehaviour.Log.LogInfo($"The game loads at {_before.Value} priority");
+                NetBehaviour.Log.LogDebug($"The game loads at {_before.Value} priority");
             _logged = true;
             if (_before.Value > ThreadPriority.BelowNormal)
                 Application.backgroundLoadingPriority = ThreadPriority.BelowNormal;

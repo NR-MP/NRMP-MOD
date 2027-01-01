@@ -78,7 +78,7 @@ internal sealed class Haruna
         _roads = Resources.FindObjectsOfTypeAll<RoadNetwork>().FirstOrDefault(r => r != null && r.gameObject.scene.IsValid());
         _roadsOn = _roads != null && _roads.enabled;
         Streamed = MapChunkStreamer.Instance != null;
-        _log.LogInfo($"Map travel: Haruna captured, scene {_scene.name}, {_parts.Count} lights and sky parts, roads {(_roads != null ? "found" : "not found")}, streamer {(Streamed ? "found" : "not found")}");
+        _log.LogDebug($"Map travel: Haruna captured, scene {_scene.name}, {_parts.Count} lights and sky parts, roads {(_roads != null ? "found" : "not found")}, streamer {(Streamed ? "found" : "not found")}");
     }
 
     // what streaming leaves behind (PAs, far scenery) would show from a map, the scene itself has to stay for the game's managers
@@ -90,7 +90,7 @@ internal sealed class Haruna
             Sort(renderer, kept);
         foreach (var renderer in Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>())
             Sort(renderer, kept);
-        _log.LogInfo($"Map travel: Haruna world to hide: {Roots(_world)}; staying: {Roots(kept)}");
+        _log.LogDebug($"Map travel: Haruna world to hide: {Roots(_world)}; staying: {Roots(kept)}");
     }
 
     private void Sort(Renderer renderer, List<Renderer> kept)
@@ -149,7 +149,7 @@ internal sealed class Haruna
         {
             CaptureWorld();
         }
-        _log.LogInfo($"Map travel: Haruna road network {(_roads != null ? "off and out of the shift handlers" : "not found")}, chunk streaming {(Streamed ? "stopped, unloading chunks" : "not found")}");
+        _log.LogDebug($"Map travel: Haruna road network {(_roads != null ? "off and out of the shift handlers" : "not found")}, chunk streaming {(Streamed ? "stopped, unloading chunks" : "not found")}");
     }
 
     public void Tick()
@@ -161,7 +161,7 @@ internal sealed class Haruna
             return;
         Unloading = false;
         CaptureWorld();
-        _log.LogInfo(timedOut ? "Map travel: Haruna chunks took too long to unload, going anyway" : "Map travel: Haruna chunks unloaded");
+        _log.LogDebug(timedOut ? "Map travel: Haruna chunks took too long to unload, going anyway" : "Map travel: Haruna chunks unloaded");
     }
 
 #if !URP
@@ -188,7 +188,7 @@ internal sealed class Haruna
         MapSky.Set(true);
 #endif
         DynamicGI.UpdateEnvironment();
-        _log.LogInfo($"Map travel: active scene {(active ? map.name : $"not set, still {SceneManager.GetActiveScene().name}")}, Haruna lights off");
+        _log.LogDebug($"Map travel: active scene {(active ? map.name : $"not set, still {SceneManager.GetActiveScene().name}")}, Haruna lights off");
     }
 
     public void Restore()
@@ -220,13 +220,13 @@ internal sealed class Haruna
                 var missed = _roads.AccumulatedFloatingOriginOffset - manager.AccumulatedOriginOffset;
                 if (missed.sqrMagnitude > 0.0001f)
                     _roads.ApplyFloatingOriginShift(missed);
-                _log.LogInfo($"Map travel: roads caught up by {missed}, now {_roads.AccumulatedFloatingOriginOffset} against {manager.AccumulatedOriginOffset}");
+                _log.LogDebug($"Map travel: roads caught up by {missed}, now {_roads.AccumulatedFloatingOriginOffset} against {manager.AccumulatedOriginOffset}");
             }
         }
         DynamicGI.UpdateEnvironment();
         Suspended = false;
         Unloading = false;
-        _log.LogInfo($"Map travel: Haruna environment back, active scene {SceneManager.GetActiveScene().name}, roads {(_roads != null ? "back in the shift handlers" : "not found")}");
+        _log.LogDebug($"Map travel: Haruna environment back, active scene {SceneManager.GetActiveScene().name}, roads {(_roads != null ? "back in the shift handlers" : "not found")}");
     }
 
     public void Clear()

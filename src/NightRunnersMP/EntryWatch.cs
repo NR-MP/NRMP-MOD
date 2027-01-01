@@ -52,7 +52,7 @@ internal sealed class EntryWatch
         if (_on.Count == 0)
         {
             if (_told)
-                _log.LogInfo("Entries open again");
+                _log.LogDebug("Entries open again");
             Clear();
             return;
         }

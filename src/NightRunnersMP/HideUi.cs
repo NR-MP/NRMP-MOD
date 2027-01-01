@@ -48,7 +48,7 @@ internal sealed class HideUi
     {
         Hidden = true;
         Scan();
-        _log.LogInfo($"UI hidden, {_hidden.Count} canvases");
+        _log.LogDebug($"UI hidden, {_hidden.Count} canvases");
     }
 
     private void Show()

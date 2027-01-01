@@ -56,9 +56,9 @@ internal sealed class GameSpawns
         if (reason != _holding)
         {
             if (reason != null)
-                _log.LogInfo($"Holding remote car spawns, {reason}");
+                _log.LogDebug($"Holding remote car spawns, {reason}");
             else if (_holding != null)
-                _log.LogInfo($"Game spawner idle, remote car spawns go ahead");
+                _log.LogDebug($"Game spawner idle, remote car spawns go ahead");
             _holding = reason;
         }
         return reason != null;

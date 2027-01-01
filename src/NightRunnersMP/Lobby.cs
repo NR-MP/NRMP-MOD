@@ -58,7 +58,7 @@ internal sealed class Lobby
         {
             _intro.introSkipped_ = true;
             _intro = null;
-            _log.LogInfo("Intro skipped");
+            _log.LogDebug("Intro skipped");
             return;
         }
         var video = _intro.intro_videoPlayer;
@@ -75,7 +75,7 @@ internal sealed class Lobby
         if (menu != null && menu.mainMenu_mode != _lastMode)
         {
             _lastMode = menu.mainMenu_mode;
-            _log.LogInfo($"Main menu mode {_lastMode}, started {menu.startedGame}");
+            _log.LogDebug($"Main menu mode {_lastMode}, started {menu.startedGame}");
         }
 
         if (_skipIntro && _intro == null && menu != null && menu.mainMenu_mode == mainMenu.MainMenu_mode.intro && !menu.introSkipped_)
@@ -110,13 +110,13 @@ internal sealed class Lobby
         _lastSceneType = god.scene_currentType;
 
         var spot = god.currentmeetspot;
-        _log.LogInfo($"Now in {_lastSceneType}, active scene {SceneManager.GetActiveScene().name}, stop {god.player_currentMeetspot}");
-        _log.LogInfo($"Car {(car != null ? $"at {car.transform.position}, active {car.gameObject.activeInHierarchy}" : "none")}");
+        _log.LogDebug($"Now in {_lastSceneType}, active scene {SceneManager.GetActiveScene().name}, stop {god.player_currentMeetspot}");
+        _log.LogDebug($"Car {(car != null ? $"at {car.transform.position}, active {car.gameObject.activeInHierarchy}" : "none")}");
         if (spot == null)
             return;
         var parked = spot.parking_playerCar;
         var mine = spot.player_parkingSpot;
-        _log.LogInfo($"Stop {spot.meetSpot_ID}: {spot.meetSpot_ParkingSpaces?.Count ?? 0} spaces, " +
+        _log.LogDebug($"Stop {spot.meetSpot_ID}: {spot.meetSpot_ParkingSpaces?.Count ?? 0} spaces, " +
             $"own space {(mine != null ? mine.position.ToString() : "none")}, parked car {(parked != null ? parked.transform.position.ToString() : "none")}, " +
             $"on foot {(spot.localController_ != null ? spot.localController_.transform.position.ToString() : "no")}");
     }
@@ -129,7 +129,7 @@ internal sealed class Lobby
         foreach (var canvas in UnityEngine.Object.FindObjectsOfType<Canvas>())
             if (canvas.transform.parent == null || canvas.isRootCanvas)
                 Dump(canvas.transform, 0, text, ref lines);
-        _log.LogInfo(text.ToString());
+        _log.LogDebug(text.ToString());
     }
 
     private static void Dump(Transform t, int depth, StringBuilder text, ref int lines)

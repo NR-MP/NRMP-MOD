@@ -12,6 +12,7 @@ namespace NightRunnersMP;
 internal sealed class Parking
 {
     private const float NpcClearMeters = 2.5f;
+    private const float PropClearMeters = 3f;
     private const float OwnSpaceDriftMeters = 0.5f;
     private const float MaxSnapMeters = 3f;
     private const float CheckSeconds = 1f;
@@ -21,6 +22,7 @@ internal sealed class Parking
 
     private readonly ManualLogSource _log;
     private readonly List<meetSpot_ParkingSpace> _spaces = new();
+    private readonly HashSet<int> _propsCleared = new();
     private meetSpot _spot;
     private bool _walkerMoved;
     private float _nextCheck;
@@ -37,6 +39,9 @@ internal sealed class Parking
 
     public Parking(ManualLogSource log) => _log = log;
 
+    // on 3.4.6 the game's own meetspot rooms hand out the bays and place the walker
+    public System.Func<bool> GameOwns;
+
     // same two calls as confirming the leave prompt
     public string Leave()
     {
@@ -44,7 +49,7 @@ internal sealed class Parking
             return "Not in a PA";
         _spot.meetSpot_leave();
         GodConstant.Instance.floatingPoint_drivingScene.LeaveMeetspot();
-        _log.LogInfo("Left the PA from a menu");
+        _log.LogDebug("Left the PA from a menu");
         return "Leaving";
     }
 
@@ -68,7 +73,7 @@ internal sealed class Parking
             + $" warn={PlanetJem.UI.Hints.UIHints.IsWarnActive} phone={PlanetJem.Phone.PhoneController.IsCallActive} ray={look}"
             + $" game={GameGaze(walker, gaze, eye)} pa={PaGates(_spot)} mycar={CarProbe(walker, ownCar)}";
         if (state != _lastState)
-            _log.LogInfo($"Enter car state: {state}");
+            _log.LogDebug($"Enter car state: {state}");
         _lastState = state;
     }
 
@@ -166,7 +171,7 @@ internal sealed class Parking
                 for (var layer = 0; layer < 32; layer++)
                     if ((mask & (1 << layer)) != 0)
                         names.Add($"{layer} {LayerMask.LayerToName(layer)}");
-                _log.LogInfo($"Game gaze: ray {config.RayLength} m, look up block {config.LookUpBlockThreshold}, layers {string.Join(", ", names)}");
+                _log.LogDebug($"Game gaze: ray {config.RayLength} m, look up block {config.LookUpBlockThreshold}, layers {string.Join(", ", names)}");
             }
             var parts = new List<string>();
             if (!gaze.isActiveAndEnabled)
@@ -261,6 +266,7 @@ internal sealed class Parking
         {
             _spot = null;
             _spaces.Clear();
+            _propsCleared.Clear();
             _walkerMoved = false;
             _carMoved = false;
             _introSeen = false;
@@ -270,20 +276,25 @@ internal sealed class Parking
         {
             _spot = spot;
             _gazeLogged = false;
+            _propsCleared.Clear();
             CollectSpaces(spot);
             _nextCheck = 0f;
             _walkerDeadline = Time.unscaledTime + WalkerWaitSeconds;
         }
-        if (_spaces.Count == 0)
+        if (_spaces.Count == 0 || GameOwns?.Invoke() == true)
             return;
 
         if (Time.unscaledTime >= _nextCheck)
         {
             _nextCheck = Time.unscaledTime + CheckSeconds;
+            ClearProps(ownId);
             ParkOwnCar(spot, ownId, ownCar);
             ClearNpcs(spot, ownId);
             foreach (var id in others)
+            {
+                ClearProps(id);
                 ClearNpcs(spot, id);
+            }
         }
         // game places the walker during the intro, moving it earlier doesn't stick
         _introSeen |= spot.introAnimInProgress;
@@ -312,7 +323,7 @@ internal sealed class Parking
             var pb = b.transform.position;
             return pa.x != pb.x ? pa.x.CompareTo(pb.x) : pa.z.CompareTo(pb.z);
         });
-        _log.LogInfo($"{_spaces.Count} player spaces of {all.Count} at {spot.meetSpot_ID}");
+        _log.LogDebug($"{_spaces.Count} player spaces of {all.Count} at {spot.meetSpot_ID}");
     }
 
     private static int Rank(meetSpot_ParkingSpace space) =>
@@ -349,7 +360,7 @@ internal sealed class Parking
         // the intro's name and money signs sit next to the car, placed once. moved the car after that and they float off screen
         spot.AlignIntroStatsToPlayer();
 #endif
-        _log.LogInfo($"Parked in space {ownId % _spaces.Count} at {car.position}, space height {space.transform.position.y}");
+        _log.LogDebug($"Parked in space {ownId % _spaces.Count} at {car.position}, space height {space.transform.position.y}");
     }
 
     // one line per intro shot, where its panels are next to the car. for when the PA panels don't show
@@ -376,7 +387,7 @@ internal sealed class Parking
         var camera = Camera.main;
         if (camera != null)
             text.Append($", camera {Vector3.Distance(camera.transform.position, car):F1} m from car");
-        _log.LogInfo(text.ToString());
+        _log.LogDebug(text.ToString());
     }
 
     // game stands you next to your car so keep that in the new space. if it already parked there you're fine
@@ -395,7 +406,7 @@ internal sealed class Parking
         var car = spot.parking_playerCar != null ? spot.parking_playerCar.transform.position : space.position;
         _walkerTarget.transform.SetPositionAndRotation(car + _fromParked * offset, _fromParked * walker.transform.rotation);
         walker.Teleport(_walkerTarget.transform);
-        _log.LogInfo($"Walker moved to {_walkerTarget.transform.position}");
+        _log.LogDebug($"Walker moved to {_walkerTarget.transform.position}");
     }
 
     private void ClearNpcs(meetSpot spot, byte id)
@@ -413,6 +424,19 @@ internal sealed class Parking
 #endif
     }
 
+    // 3.3 parked trucks are pooled map props, the game only pulls them from bays it filled itself.
+    // same call as its BlockMapPropsAroundOccupiedBays, it doesn't dedupe so once per space
+    private void ClearProps(byte id)
+    {
+#if URP
+        var index = id % _spaces.Count;
+        if (!_propsCleared.Add(index))
+            return;
+        PlanetJem.Environment.Props.PropSpawnOccupancy.BlockArea(_spaces[index].transform.position, PropClearMeters);
+        _log.LogDebug($"Cleared props from space {index}");
+#endif
+    }
+
     private void Hide(GameObject npc, Vector3 position)
     {
         if (!npc.activeSelf)
@@ -422,7 +446,7 @@ internal sealed class Parking
         if (gap.magnitude < NpcClearMeters)
         {
             npc.SetActive(false);
-            _log.LogInfo($"Cleared {npc.name} from a player space");
+            _log.LogDebug($"Cleared {npc.name} from a player space");
         }
     }
 }

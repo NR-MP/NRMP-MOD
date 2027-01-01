@@ -183,7 +183,7 @@ internal sealed class CarDoors
             if (_failed.Add($"{who} reattach"))
                 _log.LogWarning($"Putting the door pieces back on {who} failed: {e.Message}");
         }
-        _log.LogInfo($"Opening up {who}, {outside} outside and {inside} inside parts back on, {opened.Hidden.Count} merged meshes off, {opened.Reattached.Count} door pieces back on their doors");
+        _log.LogDebug($"Opening up {who}, {outside} outside and {inside} inside parts back on, {opened.Hidden.Count} merged meshes off, {opened.Reattached.Count} door pieces back on their doors");
     }
 
     // Merging moves every mesh under the combine object and the doors lose their glass and panels
@@ -334,7 +334,7 @@ internal sealed class CarDoors
         foreach (var renderer in opened.Hidden)
             if (renderer != null)
                 renderer.enabled = true;
-        _log.LogInfo($"{who} all shut, merged again");
+        _log.LogDebug($"{who} all shut, merged again");
         opened.Shown.Clear();
         opened.Hidden.Clear();
         opened.Unmerged = false;

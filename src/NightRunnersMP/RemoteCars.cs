@@ -4,6 +4,9 @@ using BepInEx.Logging;
 using Il2CppInterop.Runtime;
 using NightRunnersMP.Shared;
 using UnityEngine;
+#if !GAME_ONLINE
+using SpawnRoutine = CarParent._StockCarSpawn_d__124;
+#endif
 
 namespace NightRunnersMP;
 
@@ -11,8 +14,14 @@ internal sealed class Remote
 {
     public byte Id;
     public string Name;
-    public int Model;
+    public int TrueModel;
+    // 0 = shown as it is, else the car shown in its place
+    public int StandIn;
+    public int Model => StandIn != 0 ? StandIn : TrueModel;
     public readonly Interpolator Interp = new();
+#if GAME_ONLINE
+    public readonly GameSmoother Game = new();
+#endif
     public GameObject Placeholder;
     public GameObject Car;
     public RCC_CarControllerV3 Controller;
@@ -24,7 +33,8 @@ internal sealed class Remote
     public byte[] PaintedRead;
     public GameObject PaintedCar;
     public float RepaintAt;
-    public byte[] Build;
+    public byte[] TrueBuild;
+    public byte[] Build => StandIn != 0 ? null : TrueBuild;
     public byte[] BuildOn;
     public PlayerStats Stats;
     public bool IsBot;
@@ -47,6 +57,9 @@ internal sealed class Remote
     public Vector3 FigurePoolScale;
     public FigureGait Gait;
     public float NextFigure;
+    public byte CharacterCrew;
+    public string CharacterId = "";
+    public bool CharacterChanged;
     public int SpawnTries;
     public int Fitted;
     public int Rebuilds;
@@ -67,14 +80,19 @@ internal sealed class Remote
     public byte[] LiveryFrom;
     public CarBuild.Job Livery;
     public GameObject LiveryCar;
+    // the car the game's own netcode draws for this player, when it does
+    public GameObject GameCar;
+    public GameObject Body => GameCar != null ? GameCar : Car;
     public int Ping = -1;
     public byte Signals;
     public AudioSource Horn;
     public GameObject HornCar;
     public bool NosOn;
     public DuelState Duel;
+    public RideState Ride;
     public byte RaceRival = Protocol.NoRacer;
     public Color? CrewColour;
+    public byte ChatColour;
     public BoxCollider Hitbox;
     public GameObject HitboxCar;
     public float HitboxLookAt;
@@ -159,7 +177,12 @@ internal sealed class RemoteCars
     private CarParent _parent;
     private Remote _current;
     private GameObject _spawnPoint;
-    private CarParent._StockCarSpawn_d__124 _spawn;
+#if GAME_ONLINE
+    // the game numbers this routine's class and the number moves with every patch (189 on 3.4.6, 190 on 3.4.7), so it is read by field name
+    private Il2CppSystem.Object _spawn;
+#else
+    private SpawnRoutine _spawn;
+#endif
     private float _deadline;
     private float _retryAt;
     private int _wanted;
@@ -253,14 +276,16 @@ internal sealed class RemoteCars
         _spawnPoint.transform.position = remote.LocalPosition ?? fallbackSpawn;
 
         RememberOwnLayers();
-        _log.LogInfo($"Spawning model {CarKey.Model(remote.Model)} ({remote.Model}) for {remote.Name}");
+        _log.LogDebug($"Spawning model {CarKey.Model(remote.Model)} ({remote.Model}) for {remote.Name}");
         _current = remote;
         _wanted = remote.Model;
         _deadline = Time.unscaledTime + SpawnTimeoutSeconds;
         _spawnWorst = 0f;
         _spawnFrames = 0;
         _spawnStart = Time.unscaledTime;
-        RemoteBuilds.HoldModel(remote.Model);
+        // a car built to look at or to save is gone again right after
+        if (remote.Built == null)
+            RemoteBuilds.HoldModel(remote.Model);
         _parent.StockCarSpawn_result = null;
         // CarApplicator refuses a body that got merged into one mesh. null_part spawned most of the shell missing, this is the garage's
         // own setup, whole car with the outside left in pieces. the inside stays merged, so interior parts stay stock for now
@@ -268,7 +293,11 @@ internal sealed class RemoteCars
         CarKey.SpawnExact(remote.Model, () =>
         {
             var routine = _parent.StockCarSpawn(CarKey.Model(remote.Model), setup, _spawnPoint.transform, true, false, true);
-            _spawn = routine.TryCast<CarParent._StockCarSpawn_d__124>();
+#if GAME_ONLINE
+            _spawn = routine.TryCast<Il2CppSystem.Object>();
+#else
+            _spawn = routine.TryCast<SpawnRoutine>();
+#endif
             var start = SlowStep.Start();
             _parent.StartCoroutine(routine);
             SlowStep.Stop(start, $"the game spawning {remote.Name}'s car");
@@ -309,6 +338,9 @@ internal sealed class RemoteCars
         result.transform.SetParent(null);
         StartWheels(result);
         MakeGhost(result);
+#if GAME_ONLINE
+        KeepPanels(result);
+#endif
         // before the callbacks, a throw in one held the queue for the whole timeout
         var done = _current;
         _current = null;
@@ -322,13 +354,30 @@ internal sealed class RemoteCars
         done.Controller = result.GetComponent<RCC_CarControllerV3>();
         done.SpawnedModel = _wanted;
         done.SpawnTries = 0;
-        _log.LogInfo($"Car ready for {done.Name}, the game took {_spawnFrames} frames and {Time.unscaledTime - _spawnStart:F1} s, worst {_spawnWorst * 1000f:F0} ms");
+        _log.LogDebug($"Car ready for {done.Name}, the game took {_spawnFrames} frames and {Time.unscaledTime - _spawnStart:F1} s, worst {_spawnWorst * 1000f:F0} ms");
         CarReady?.Invoke(done);
         SlowStep.Stop(start, $"setting up {done.Name}'s car");
     }
 
     // state sits at the last yield while it runs, -1 once it's out. with no result that means it threw
+#if GAME_ONLINE
+    private unsafe bool SpawnDied
+    {
+        get
+        {
+            if (_spawn == null)
+                return false;
+            var field = IL2CPP.il2cpp_class_get_field_from_name(IL2CPP.il2cpp_object_get_class(_spawn.Pointer), "<>1__state");
+            if (field == System.IntPtr.Zero)
+                return false;
+            int state;
+            IL2CPP.il2cpp_field_get_value(_spawn.Pointer, field, &state);
+            return state < 0;
+        }
+    }
+#else
     private bool SpawnDied => _spawn != null && _spawn.__1__state < 0;
+#endif
 
     // a throw leaves the car where it got to, registered and live. spawned cars get switched off, so a running one on the point is it
     private void RemoveHalfBuilt(RCC_CarControllerV3 localCar)
@@ -379,6 +428,15 @@ internal sealed class RemoteCars
             _log.LogWarning($"Wheel start failed on {car.name}: {ex.Message}");
         }
     }
+
+#if GAME_ONLINE
+    // 3 s after a build the game unloads the panel meshes of every car that isn't in its vehicle list, and these aren't
+    private static void KeepPanels(GameObject car)
+    {
+        foreach (var release in car.GetComponentsInChildren<PlanetJem.Rendering.CarCombinedMeshRelease>(true))
+            Object.DestroyImmediate(release);
+    }
+#endif
 
     // network drives this, nothing of the game's should simulate it
     public static void MakeGhost(GameObject car)
@@ -447,7 +505,7 @@ internal sealed class RemoteCars
         collider.center = bounds.center + Vector3.up * (HitboxLift / 2f);
         var mine = LocalLayer();
         hitbox.gameObject.layer = QuietLayer(mine, car.layer);
-        NetBehaviour.Log.LogInfo($"Hitbox on {car.name}: {size} on layer {hitbox.gameObject.layer}, car on {car.layer}, mine on {mine}");
+        NetBehaviour.Log.LogDebug($"Hitbox on {car.name}: {size} on layer {hitbox.gameObject.layer}, car on {car.layer}, mine on {mine}");
     }
 
     // every mesh you can see on the car, in the car's own space. hidden ones count for nothing: a fitted build leaves the
@@ -527,7 +585,7 @@ internal sealed class RemoteCars
                 var name = script.GetIl2CppType().Name;
                 counts[name] = counts.GetValueOrDefault(name) + 1;
             }
-            NetBehaviour.Log.LogInfo($"Ghost car scripts: {string.Join(", ", counts.Select(c => $"{c.Key} x{c.Value}"))}");
+            NetBehaviour.Log.LogDebug($"Ghost car scripts: {string.Join(", ", counts.Select(c => $"{c.Key} x{c.Value}"))}");
         }
         catch (System.Exception e)
         {

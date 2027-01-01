@@ -70,4 +70,23 @@ internal sealed class CrewState
     public void Leave() => _send(CrewAction.Leave, "", 0);
 
     public void Kick(string steamId) => _send(CrewAction.Kick, steamId, 0);
+
+    // only a server that sends stats knows these
+    public bool HasStats { get; private set; }
+
+    public void ReadStats(NetDataReader reader)
+    {
+        CrewInfo.ReadStats(reader, All);
+        HasStats = true;
+    }
+
+    public void Promote(string steamId) => _send(CrewAction.Promote, steamId, 0);
+
+    public void Disband() => _send(CrewAction.Disband, "", 0);
+
+    public void Rename(string name) => _send(CrewAction.Rename, name, 0);
+#if GAME_ONLINE
+
+    public string PageTest(string what) => CrewScreen.Test(what);
+#endif
 }

@@ -22,6 +22,8 @@ internal sealed class LiverySync
     private const float AskSeconds = 5f;
     private const float PruneSeconds = 10f;
     private const float UnusedSeconds = 300f;
+    private const float WaitingSeconds = 20f;
+    private const float RecheckSeconds = 1f;
     // real liveries are 2048 or 4096, a small file can still unpack into gigabytes past this
     private const int MaxSide = 4096;
     private const int ProbeSide = 4;
@@ -42,6 +44,7 @@ internal sealed class LiverySync
     private readonly ConcurrentQueue<(string Hash, int Total, byte[] Data)> _hard = new();
     private readonly Shape[] _shapes = new Shape[2];
     private readonly Dictionary<Remote, (GameObject Car, string Main, string Mask)> _worn = new();
+    private float _recheckAt;
     private readonly HashSet<string> _inUse = new();
     private readonly List<string> _unused = new();
     private readonly Dictionary<string, float> _unusedSince = new();
@@ -52,6 +55,7 @@ internal sealed class LiverySync
     private bool _swept;
     private Task<string> _sealing;
     private readonly HashSet<string> _have = new();
+    private readonly Dictionary<Remote, (string Livery, float Since, bool Told)> _waiting = new();
     private readonly HashSet<string> _uploaded = new();
     private string _uploading;
     private byte[] _uploadData;
@@ -116,6 +120,7 @@ internal sealed class LiverySync
         _received.Clear();
         _asked.Clear();
         _unreadable.Clear();
+        _waiting.Clear();
         _uploading = null;
     }
 
@@ -138,10 +143,12 @@ internal sealed class LiverySync
                 catch (Exception e)
                 {
                     _log.LogWarning($"Livery of {remote.Name} failed: {e.Message}");
-                    remote.LiveryCar = remote.Car;
+                    remote.LiveryCar = remote.Body;
                 }
             }
         }
+        if (Time.unscaledTime >= _recheckAt)
+            _recheckAt = Time.unscaledTime + RecheckSeconds;
         Prune(remotes);
     }
 
@@ -157,7 +164,7 @@ internal sealed class LiverySync
         else if (_sealing != null && _sealing.IsCompleted)
         {
             if (_sealing.Result != null)
-                _log.LogInfo(_sealing.Result);
+                _log.LogDebug(_sealing.Result);
             _sealing = null;
         }
     }
@@ -211,14 +218,14 @@ internal sealed class LiverySync
         _inUse.Clear();
         foreach (var remote in remotes)
         {
-            if (!_worn.TryGetValue(remote, out var worn) || worn.Car == null || worn.Car != remote.Car)
+            if (!_worn.TryGetValue(remote, out var worn) || worn.Car == null || worn.Car != remote.Body)
                 continue;
             _inUse.Add(worn.Main);
             if (worn.Mask != null)
                 _inUse.Add(worn.Mask);
         }
         foreach (var pair in _worn)
-            if (pair.Value.Car == null || pair.Value.Car != pair.Key.Car)
+            if (pair.Value.Car == null || pair.Value.Car != pair.Key.Body)
                 _gone.Add(pair.Key);
         foreach (var remote in _gone)
             _worn.Remove(remote);
@@ -259,7 +266,7 @@ internal sealed class LiverySync
                 _uploading = mine.Key;
                 _uploadData = file;
                 _uploadOffset = 0;
-                _log.LogInfo($"Sending livery {_uploading}, {_uploadData.Length} bytes");
+                _log.LogDebug($"Sending livery {_uploading}, {_uploadData.Length} bytes");
                 break;
             }
         }
@@ -283,6 +290,10 @@ internal sealed class LiverySync
             _uploading = null;
     }
 
+    // the game's own settings on 3.4.6: share mine, and whose to show
+    public static Func<bool> Shared;
+    public Func<Remote, bool> Shows;
+
     private void Follow(Remote remote)
     {
         if (!ReferenceEquals(remote.LiveryFrom, remote.Build))
@@ -292,18 +303,30 @@ internal sealed class LiverySync
             remote.LiveryCar = null;
         }
         var job = remote.Livery;
-        if (job?.LiveryMain == null || (remote.Car != null && remote.LiveryCar == remote.Car))
+        var body = remote.Body;
+        if (job?.LiveryMain == null)
+            return;
+        if (body != null && remote.LiveryCar == body)
+        {
+#if URP
+            Recheck(remote, job, body);
+#endif
+            return;
+        }
+        Report(remote, job);
+        if (Shows?.Invoke(remote) == false)
             return;
         var ready = Fetch(job.LiveryMain) & (job.LiveryMask == null || Fetch(job.LiveryMask));
-        if (!ready || remote.Car == null || remote.NeedsSpawn || _builds.IsFitting(remote))
+        if (!ready || body == null || (remote.GameCar == null && (remote.NeedsSpawn || _builds.IsFitting(remote))))
             return;
-        var car = remote.Car.GetComponentInChildren<CarLocalCustom>(true);
+        var car = body.GetComponentInChildren<CarLocalCustom>(true);
         if (car == null)
             return;
         // decoding is the slow part, so one image a frame and the car waits for both
         if (!Decoded(job.LiveryMain, false) || (job.LiveryMask != null && !Decoded(job.LiveryMask, true)))
             return;
-        remote.LiveryCar = remote.Car;
+        remote.LiveryCar = body;
+        _waiting.Remove(remote);
         var main = Load(job.LiveryMain, false);
         if (main == null)
             return;
@@ -313,8 +336,39 @@ internal sealed class LiverySync
 #else
         car.SetLiveryDecal(main, job.LiveryFinish, mask);
 #endif
-        _worn[remote] = (remote.Car, Key(job.LiveryMain, false), mask != null ? Key(job.LiveryMask, true) : null);
-        _log.LogInfo($"Livery on {remote.Name}'s car");
+        _worn[remote] = (body, Key(job.LiveryMain, false), mask != null ? Key(job.LiveryMask, true) : null);
+        _log.LogInfo($"Livery on {remote.Name}'s car{(remote.GameCar != null ? " (the game's own copy)" : "")}");
+    }
+
+#if URP
+    private void Recheck(Remote remote, CarBuild.Job job, GameObject body)
+    {
+        if (Time.unscaledTime < _recheckAt || !_worn.TryGetValue(remote, out var worn) || worn.Car != body || Shows?.Invoke(remote) == false)
+            return;
+        var car = body.GetComponentInChildren<CarLocalCustom>(true);
+        var paint = car != null ? car.carPaint_cache : null;
+        if (paint == null || !paint.HasProperty(CarPaintCustomizer.liveryId_) || !_textures.TryGetValue(worn.Main, out var main) || main == null || paint.GetTexture(CarPaintCustomizer.liveryId_) == main)
+            return;
+        var mask = worn.Mask != null && _textures.TryGetValue(worn.Mask, out var kept) ? kept : null;
+        CarPaintCustomizer.SetLivery(car, main, job.LiveryFinish, mask);
+        _log.LogWarning($"Livery on {remote.Name}'s car was gone, put back{(paint.GetTexture(CarPaintCustomizer.liveryId_) == main ? "" : ", but it didn't stay")}");
+    }
+#endif
+
+    private void Report(Remote remote, CarBuild.Job job)
+    {
+        var now = Time.unscaledTime;
+        if (!_waiting.TryGetValue(remote, out var wait) || wait.Livery != job.LiveryMain)
+            wait = (job.LiveryMain, now, false);
+        if (!wait.Told && remote.Body != null && now - wait.Since >= WaitingSeconds)
+        {
+            wait.Told = true;
+            var why = Shows?.Invoke(remote) == false ? "hidden by my settings"
+                : !_have.Contains(job.LiveryMain) || (job.LiveryMask != null && !_have.Contains(job.LiveryMask)) ? "the server hasn't sent it"
+                : "it's here, the car isn't ready for it";
+            _log.LogWarning($"No livery on {remote.Name}'s car after {WaitingSeconds:0} s: {why}");
+        }
+        _waiting[remote] = wait;
     }
 
     // true once it's here, otherwise asks the server every so often
@@ -464,7 +518,7 @@ internal sealed class LiverySync
                     shape.Aniso = texture.anisoLevel;
                     shape.Bias = texture.mipMapBias;
                     shape.Usable = texture.format == TextureFormat.RGBA32 && texture.width == ProbeSide && texture.height == ProbeSide;
-                    _log.LogInfo($"The game makes {(linear ? "mask" : "livery")} textures {texture.format} {texture.width}x{texture.height}, {texture.mipmapCount} mips, {shape.Wrap}, {shape.Filter}, aniso {shape.Aniso}, readable {shape.Readable}{(shape.Usable ? "" : ", so its own loader stays in use")}");
+                    _log.LogDebug($"The game makes {(linear ? "mask" : "livery")} textures {texture.format} {texture.width}x{texture.height}, {texture.mipmapCount} mips, {shape.Wrap}, {shape.Filter}, aniso {shape.Aniso}, readable {shape.Readable}{(shape.Usable ? "" : ", so its own loader stays in use")}");
                     UnityEngine.Object.Destroy(texture);
                 }
             }
@@ -611,7 +665,7 @@ internal sealed class LiverySync
             }
             else
             {
-                _log.LogInfo($"Livery {done.Hash} downloaded, {done.Total} bytes, kept sealed as a clean {done.Length} byte png");
+                _log.LogDebug($"Livery {done.Hash} downloaded, {done.Total} bytes, kept sealed as a clean {done.Length} byte png");
             }
         }
     }

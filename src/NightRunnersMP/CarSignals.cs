@@ -146,7 +146,7 @@ internal sealed class CarSignals
                     break;
             }
         }
-        _log.LogInfo(_clip != null ? $"Horn clip {_clip.name}, {_clip.length:0.0} s" : "No horn clip loaded yet");
+        _log.LogDebug(_clip != null ? $"Horn clip {_clip.name}, {_clip.length:0.0} s" : "No horn clip loaded yet");
         return _clip;
     }
 

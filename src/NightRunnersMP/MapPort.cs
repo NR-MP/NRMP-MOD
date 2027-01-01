@@ -66,7 +66,7 @@ internal sealed class MapPort
         if (travel == null || travel.Value)
             return;
         travel.Value = true;
-        _log.LogInfo("Prologue: EnableTravel was off, turned it on");
+        _log.LogDebug("Prologue: EnableTravel was off, turned it on");
     }
 
     // every 5 seconds the plugin scans every loaded assembly for this other mod, that's a hitch and 450 log lines a go. without that mod it can stop looking
@@ -76,7 +76,7 @@ internal sealed class MapPort
             return;
         var next = _assembly.GetType(Namespace + "NighttuneBridge")?.GetField("nextResolve", Statics);
         next?.SetValue(null, float.MaxValue);
-        _log.LogInfo($"Prologue plugin's search for {ChassisMod} {(next != null ? "stopped" : "not found")}");
+        _log.LogDebug($"Prologue plugin's search for {ChassisMod} {(next != null ? "stopped" : "not found")}");
     }
 
     public bool Active => Found && (bool)_active.GetValue(null);
@@ -235,7 +235,7 @@ internal sealed class MapPort
         try
         {
             enter.Invoke(runtime, args);
-            _log.LogInfo($"Prologue {method}");
+            _log.LogDebug($"Prologue {method}");
             return null;
         }
         catch (Exception e)

@@ -43,7 +43,7 @@ internal static class ResetGuard
         LastAt = now;
         if (!allow)
             _blockedLogAt = now + LogEvery;
-        _log.LogInfo($"Game {Last}");
+        _log.LogDebug($"Game {Last}");
         return allow;
     }
 
