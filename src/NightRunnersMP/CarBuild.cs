@@ -7,6 +7,11 @@ using NightRunnersMP.Shared;
 using PlanetJem.Customization;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
+#if GAME_ONLINE
+using CatalogRoutine = CarParent._loadCustomization_d__93;
+#else
+using CatalogRoutine = CarParent._load_customization_d__82;
+#endif
 
 namespace NightRunnersMP;
 
@@ -78,7 +83,7 @@ internal static class CarBuild
             w.Put(stance.CamberRear);
         }
 
-        var main = paint != null && paint.LiveryEquipped ? LiverySync.Keep(paint.LiveryPath) : null;
+        var main = paint != null && paint.LiveryEquipped && LiverySync.Shared?.Invoke() != false ? LiverySync.Keep(paint.LiveryPath) : null;
         w.Put(main != null);
         if (main != null)
         {
@@ -218,7 +223,7 @@ internal sealed class RemoteBuilds
     // skipped parts a new build can't fix, like the interior on a mesh-combined car
     private int _neverFit;
     private CarParent _parent;
-    private CarParent._load_customization_d__82 _catalog;
+    private CatalogRoutine _catalog;
     private bool _catalogAsked;
     private bool _catalogDone;
     private float _catalogDeadline;
@@ -288,7 +293,7 @@ internal sealed class RemoteBuilds
         foreach (var part in _job.Parts)
             list.Append($" {part.PartType}:{part.Index}:{part.Chassis}{(part.IsFrontEndSwap ? ":swap" : "")}");
         var front = _job.FrontEnd.HasValue ? _job.FrontEnd.Value.ToString() : "default";
-        _log.LogInfo($"{remote.Name}'s build, front end {front}:{list}");
+        _log.LogDebug($"{remote.Name}'s build, front end {front}:{list}");
     }
 
     private void Step()
@@ -355,7 +360,7 @@ internal sealed class RemoteBuilds
                 _ownFront = _parent.extFrontCustom;
                 _ownWheel = _parent.whlCustom;
                 var routine = _parent.load_customization(origin, front, origin.carOrigin_engines[0].engineType, CarParent.ParentType._all);
-                _catalog = routine.TryCast<CarParent._load_customization_d__82>();
+                _catalog = routine.TryCast<CatalogRoutine>();
                 var start = SlowStep.Start();
                 _parent.StartCoroutine(routine);
                 SlowStep.Stop(start, $"loading the part catalogs for {_remote.Name}'s car");
@@ -386,7 +391,7 @@ internal sealed class RemoteBuilds
         _extRoot = _parent.extCustom;
         _frontRoot = _parent.extFrontCustom;
         _wheelRoot = _parent.whlCustom;
-        _log.LogInfo($"{_remote.Name}: catalogs {Named(_extRoot)}, {Named(_frontRoot)}, {Named(_wheelRoot)}");
+        _log.LogDebug($"{_remote.Name}: catalogs {Named(_extRoot)}, {Named(_frontRoot)}, {Named(_wheelRoot)}");
         // the garage reads these too, they were never mine to leave changed
         if (_parent.extCustom == _extRoot)
         {
@@ -423,7 +428,7 @@ internal sealed class RemoteBuilds
         if (catalog == null || string.IsNullOrEmpty(catalog.AssetGUID) || !HeldCatalogs.Add(catalog.AssetGUID))
             return;
         Addressables.LoadAssetAsync<GameObject>(catalog.RuntimeKey);
-        NetBehaviour.Log.LogInfo($"Holding catalog {catalog.AssetGUID}, {HeldCatalogs.Count} held");
+        NetBehaviour.Log.LogDebug($"Holding catalog {catalog.AssetGUID}, {HeldCatalogs.Count} held");
     }
 
     // the car itself goes the same way as its catalogs, and loading it back is most of a respawn
@@ -478,7 +483,7 @@ internal sealed class RemoteBuilds
         if (state == remote.WheelsSeen)
             return gone > 0;
         remote.WheelsSeen = state;
-        _log.LogInfo($"{remote.Name}'s wheels now {state}:{detail}");
+        _log.LogDebug($"{remote.Name}'s wheels now {state}:{detail}");
         return gone > 0;
     }
 
@@ -490,9 +495,9 @@ internal sealed class RemoteBuilds
             return;
         _ownWheelsLogged = true;
         var state = WheelState(own.gameObject, out _, out var detail);
-        _log.LogInfo($"My wheels {state}:{detail}");
-        _log.LogInfo($"My wheel chain:{WheelChain(own.gameObject)}");
-        _log.LogInfo($"My wheel drawn:{WheelDrawn(own.gameObject)}");
+        _log.LogDebug($"My wheels {state}:{detail}");
+        _log.LogDebug($"My wheel chain:{WheelChain(own.gameObject)}");
+        _log.LogDebug($"My wheel drawn:{WheelDrawn(own.gameObject)}");
     }
 
     // everything under one wheel including what isn't a part, a stock rim left drawing doesn't show up in the part lists
@@ -634,7 +639,7 @@ internal sealed class RemoteBuilds
             if (result.Error != null && result.Error.Contains("must be uncombined"))
                 _neverFit++;
             else
-                _log.LogInfo($"{_remote.Name}: no {part.PartType} {part.Index}: {result.Error}");
+                _log.LogDebug($"{_remote.Name}: no {part.PartType} {part.Index}: {result.Error}");
         }
         catch (Exception e)
         {
@@ -737,7 +742,7 @@ internal sealed class RemoteBuilds
         _remote.PaintedCar = null;
         _remote.Fitted = Whole(_car);
         _remote.WheelsSeen = null;
-        _log.LogInfo($"Fitted {_fitted} parts to {_remote.Name}'s car, {_skipped} skipped, {_neverFit} of those interior parts a merged car can't take, {_remote.Fitted} meshes, {Broken(_car)} broken");
+        _log.LogDebug($"Fitted {_fitted} parts to {_remote.Name}'s car, {_skipped} skipped, {_neverFit} of those interior parts a merged car can't take, {_remote.Fitted} meshes, {Broken(_car)} broken");
         // a part that didnt fit leaves the old panel or a hole until the owner sends a new build, does a full fresh spawn and fit currently lags a bit
         if (_skipped > _neverFit && _remote.Rebuilds < MaxRebuilds)
         {
@@ -772,7 +777,7 @@ internal sealed class RemoteBuilds
         {
             WheelRimFitment.ApplyRimVisuals(car, front, rear);
             KeepTiresDrawn(car);
-            _log.LogInfo($"{_remote.Name}: tire profile {fit.front_TireProfileIndex}/{fit.rear_TireProfileIndex}, sidewall {fit.front_TireSidewallType}/{fit.rear_TireSidewallType}");
+            _log.LogDebug($"{_remote.Name}: tire profile {fit.front_TireProfileIndex}/{fit.rear_TireProfileIndex}, sidewall {fit.front_TireSidewallType}/{fit.rear_TireSidewallType}");
         }
         catch (Exception e)
         {
@@ -800,7 +805,7 @@ internal sealed class RemoteBuilds
                 if (part == null || !part.gameObject.activeSelf)
                     continue;
                 part.gameObject.SetActive(false);
-                _log.LogInfo($"{_remote.Name} removed their {type}, hid it");
+                _log.LogDebug($"{_remote.Name} removed their {type}, hid it");
             }
             catch (Exception e)
             {
@@ -832,7 +837,7 @@ internal sealed class RemoteBuilds
                 shown += ShowTires(hub);
             }
         }
-        _log.LogInfo($"Hid {hidden} merged wheels on {_remote.Name}'s car, {shown} tires back on");
+        _log.LogDebug($"Hid {hidden} merged wheels on {_remote.Name}'s car, {shown} tires back on");
     }
 
     // the merge switches the stock tire off and a stock tire fit keeps that same object, so with the hub hidden there's no rubber
@@ -883,12 +888,12 @@ internal sealed class RemoteBuilds
             }
             list.Append($" {part.partType}={part.name}:{(part.gameObject.activeInHierarchy ? "on" : "off")}:{drawn}:{part.transform.lossyScale.y:0.##}");
         }
-        _log.LogInfo($"{_remote.Name}'s wheels:{list}");
-        _log.LogInfo($"{_remote.Name}'s wheel chain:{WheelChain(_car)}");
-        _log.LogInfo($"{_remote.Name}'s wheel drawn:{WheelDrawn(_car)}");
+        _log.LogDebug($"{_remote.Name}'s wheels:{list}");
+        _log.LogDebug($"{_remote.Name}'s wheel chain:{WheelChain(_car)}");
+        _log.LogDebug($"{_remote.Name}'s wheel drawn:{WheelDrawn(_car)}");
         foreach (var sub in _job.SubParts)
             if (sub.PartType.ToString().StartsWith("whl_"))
-                _log.LogInfo($"{_remote.Name}'s {sub.PartType} sub parts: {string.Join(",", sub.Enabled.ToArray())}");
+                _log.LogDebug($"{_remote.Name}'s {sub.PartType} sub parts: {string.Join(",", sub.Enabled.ToArray())}");
     }
 
     // says what actually ended up on the car, a part can fit fine and still draw nothing
@@ -908,6 +913,6 @@ internal sealed class RemoteBuilds
             }
             list.Append($" {part.partType}={part.name}:{(part.gameObject.activeInHierarchy ? "on" : "off")}:{drawn}");
         }
-        _log.LogInfo($"{_remote.Name}'s front:{list}");
+        _log.LogDebug($"{_remote.Name}'s front:{list}");
     }
 }

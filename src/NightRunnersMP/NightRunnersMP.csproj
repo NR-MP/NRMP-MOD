@@ -20,9 +20,16 @@
   <PropertyGroup Condition="Exists('$(GameDir)\BepInEx\interop\Unity.RenderPipelines.Universal.Runtime.dll')">
     <Urp>true</Urp>
     <DefineConstants>$(DefineConstants);URP</DefineConstants>
+    <DefineConstants Condition="'$(RaceTest)' == '1'">$(DefineConstants);RACE_TEST</DefineConstants>
+  </PropertyGroup>
+
+  <!-- 3.4.6 on, the game with its own online mode -->
+  <PropertyGroup Condition="Exists('$(GameDir)\BepInEx\interop\PlanetJem.Net.Core.dll')">
+    <DefineConstants>$(DefineConstants);GAME_ONLINE</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="roads.bin" LogicalName="roads.bin" />
     <Compile Include="..\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
     <PackageReference Include="LiteNetLib" Version="1.3.1" />
     <Reference Include="$(GameDir)\BepInEx\core\BepInEx.Core.dll" Private="false" />
@@ -33,6 +40,12 @@
     <Reference Include="$(GameDir)\BepInEx\interop\Assembly-CSharp.dll" Private="false" />
     <Reference Include="$(GameDir)\BepInEx\interop\Assembly-CSharp-firstpass.dll" Private="false" />
     <Reference Include="$(GameDir)\BepInEx\interop\UniTask.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\PlanetJem.Net.Core.dll" Private="false" Condition="Exists('$(GameDir)\BepInEx\interop\PlanetJem.Net.Core.dll')" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Unity.Cinemachine.dll" Private="false" Condition="Exists('$(GameDir)\BepInEx\interop\PlanetJem.Net.Core.dll')" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Discord.Sdk.dll" Private="false" Condition="Exists('$(GameDir)\BepInEx\interop\PlanetJem.Net.Core.dll')" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Il2CppSystem.Numerics.dll" Private="false" Condition="Exists('$(GameDir)\BepInEx\interop\PlanetJem.Net.Core.dll')" />
+    <Reference Include="$(GameDir)\BepInEx\core\Il2CppInterop.Common.dll" Private="false" Condition="Exists('$(GameDir)\BepInEx\interop\PlanetJem.Net.Core.dll')" />
+    <Reference Include="$(GameDir)\BepInEx\core\MonoMod.RuntimeDetour.dll" Private="false" Condition="Exists('$(GameDir)\BepInEx\interop\PlanetJem.Net.Core.dll')" />
     <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.AssetBundleModule.dll" Private="false" />
     <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.AudioModule.dll" Private="false" />
     <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.CoreModule.dll" Private="false" />

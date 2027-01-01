@@ -100,7 +100,7 @@ internal sealed class CrashGuard
         else
         {
             _log.LogWarning($"Car went under the map at {position}, nowhere to put it back");
-            _notice("You fell out of the map. Teleport out with F7");
+            _notice("You fell out of the map. Teleport out with " + Maps.MenuPath);
             return;
         }
         _log.LogWarning($"Car went under the map at {position}, back on the road at {to}");

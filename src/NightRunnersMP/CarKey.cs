@@ -53,13 +53,16 @@ internal static class CarKey
         return keys;
     }
 
-    // one of each model, the catalog has rows of the same car. the 911 FLA throws halfway through StockCarSpawn when it's a stock copy
+    // the 911 FLA throws halfway through StockCarSpawn when it's a stock copy
+    public static bool NoStockBuild(car_carOrigin.ModelType model) => model.ToString().Contains("911_FLA");
+
+    // one of each model, the catalog has rows of the same car
     public static List<int> ForBots()
     {
         var keys = new List<int>();
         var seen = new HashSet<int>();
         foreach (var key in All())
-            if (seen.Add(key & ModelMask) && !Model(key).ToString().Contains("911_FLA"))
+            if (seen.Add(key & ModelMask) && !NoStockBuild(Model(key)))
                 keys.Add(key);
         return keys;
     }

@@ -18,18 +18,18 @@ internal static class CarCatalog
         var origins = GameMaster.CarOrigins;
         if (origins == null || origins.entries_ == null)
             return;
-        log.LogInfo($"Car catalog, {origins.entries_.Count} entries:");
+        log.LogDebug($"Car catalog, {origins.entries_.Count} entries:");
         foreach (var entry in origins.entries_)
         {
             var data = entry.Data;
             if (data != null)
-                log.LogInfo($"  {data.Model} chassis {data.Chassis} sunroof {data.HasSunroof} aiOnly {entry.AiOnly} notPlayer {data.NotAPlayerCar} beta {data.BetaCar}");
+                log.LogDebug($"  {data.Model} chassis {data.Chassis} sunroof {data.HasSunroof} aiOnly {entry.AiOnly} notPlayer {data.NotAPlayerCar} beta {data.BetaCar}");
         }
     }
 
     public static void LogDealers(ManualLogSource log, string scene)
     {
         foreach (var spot in Object.FindObjectsOfType<homegarageSpot>(true))
-            log.LogInfo($"Garage spot {spot.name} in {scene} at {spot.transform.position}, dealer {spot.carAuction != null}, entry {spot.carAuctionEntry_collider != null}");
+            log.LogDebug($"Garage spot {spot.name} in {scene} at {spot.transform.position}, dealer {spot.carAuction != null}, entry {spot.carAuctionEntry_collider != null}");
     }
 }

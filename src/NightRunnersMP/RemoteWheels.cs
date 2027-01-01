@@ -109,7 +109,7 @@ internal sealed class RemoteWheels
         Add(remote, car.RearRightWheelCollider, custom, false);
         var first = remote.Wheels.Count > 0 ? remote.Wheels[0] : null;
         var data = first?.Wheel.carData;
-        NetBehaviour.Log.LogInfo($"Wheels for {remote.Name}: {remote.Wheels.Count} found, skidmarks {first?.Marks != null}, camber {data?.camberFront}/{data?.camberRear}");
+        NetBehaviour.Log.LogDebug($"Wheels for {remote.Name}: {remote.Wheels.Count} found, skidmarks {first?.Marks != null}, camber {data?.camberFront}/{data?.camberRear}");
     }
 
     private static void Add(Remote remote, RCC_WheelCollider wheel, CarLocalCustom custom, bool front)
@@ -303,7 +303,7 @@ internal sealed class RemoteWheels
                 visual.Smoke.Add(smoke);
                 visual.SmokeRates.Add(emission.rateOverTimeMultiplier);
             }
-            NetBehaviour.Log.LogInfo($"Smoke on {remote.Name}'s car: {spawned.name}, {visual.Smoke.Count} systems");
+            NetBehaviour.Log.LogDebug($"Smoke on {remote.Name}'s car: {spawned.name}, {visual.Smoke.Count} systems");
             return;
         }
     }

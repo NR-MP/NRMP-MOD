@@ -25,17 +25,24 @@ internal sealed class RemoteWalkers
 
     public RemoteWalkers(ManualLogSource log) => _log = log;
 
+    // players the game draws on foot itself
+    public Func<byte, bool> GameDraws;
+
     public void Tick(Parking parking, ushort scene, Dictionary<byte, Remote>.ValueCollection remotes)
     {
         var anchor = parking.Anchor;
         foreach (var remote in remotes)
         {
             var wanted = parking.Inside && anchor != null && remote.Walk.Scene == scene
-                && Time.unscaledTime - remote.WalkSeen < GoneSeconds;
-            if (!wanted)
+                && Time.unscaledTime - remote.WalkSeen < GoneSeconds && GameDraws?.Invoke(remote.Id) != true;
+            if (!wanted || remote.CharacterChanged)
             {
                 Forget(remote);
-                continue;
+                if (remote.CharacterChanged)
+                    remote.NextFigure = 0f;
+                remote.CharacterChanged = false;
+                if (!wanted)
+                    continue;
             }
             var target = new Vector3(remote.Walk.Position.X, remote.Walk.Position.Y, remote.Walk.Position.Z);
             if (remote.Figure == null && !Rent(remote, parking.Stop, target))
@@ -93,18 +100,25 @@ internal sealed class RemoteWalkers
         if (Time.unscaledTime < remote.NextFigure)
             return false;
         remote.NextFigure = Time.unscaledTime + RetrySeconds;
-        for (var crew = 0; crew < CrewCount; crew++)
+        var picked = false;
+        for (var crew = -1; crew < CrewCount; crew++)
         {
             character_animController figure = null;
             try
             {
-                if (!CharacterCrewPoolRegistry.TryGetCharacter((GodConstant.Race_Crews)crew, Vector3.zero, Quaternion.identity,
-                        parent, remote.Id, out figure) || figure == null)
+                if (crew < 0)
+                {
+                    if (!Characters.TryRent(remote, parent, out figure))
+                        continue;
+                    picked = true;
+                }
+                else if (!CharacterCrewPoolRegistry.TryGetCharacter((GodConstant.Race_Crews)crew, Vector3.zero, Quaternion.identity,
+                             parent, remote.Id, out figure) || figure == null)
                     continue;
             }
             catch (Exception e)
             {
-                _log.LogWarning($"No figure from crew {crew}: {e.Message}");
+                _log.LogWarning($"No figure from {(crew < 0 ? $"{remote.Name}'s pick" : $"crew {crew}")}: {e.Message}");
                 continue;
             }
             figure.anim_Start(character_animController.CharacterMode.idle, true);
@@ -116,7 +130,7 @@ internal sealed class RemoteWalkers
             remote.FigureWalkState = FindWalkState(figure);
             if (remote.FigureWalkState == 0)
                 remote.Gait = FigureGait.TryCreate(figure.animator_local);
-            _log.LogInfo($"{remote.Name} walks as {figure.name} of crew {(GodConstant.Race_Crews)crew}, {(remote.Gait != null ? "with a swung gait" : "no gait")}");
+            _log.LogDebug($"{remote.Name} walks as {figure.name}, {(picked ? "their pick" : $"crew {(GodConstant.Race_Crews)crew}")}, {(remote.Gait != null ? "with a swung gait" : "no gait")}");
             return true;
         }
         _log.LogWarning($"No figure free for {remote.Name}");
@@ -146,7 +160,7 @@ internal sealed class RemoteWalkers
         if (_scaleLogged)
             return;
         _scaleLogged = true;
-        _log.LogInfo($"Figure size {wanted}, stop scale {scale}");
+        _log.LogDebug($"Figure size {wanted}, stop scale {scale}");
     }
 
     // CharacterMode has no walking, look for a walk anim under the animator
@@ -170,7 +184,7 @@ internal sealed class RemoteWalkers
         if (!_clipsLogged)
         {
             _clipsLogged = true;
-            _log.LogInfo($"Figure animations: {string.Join(", ", names)}");
+            _log.LogDebug($"Figure animations: {string.Join(", ", names)}");
         }
         return found;
     }

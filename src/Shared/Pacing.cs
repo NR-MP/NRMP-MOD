@@ -15,6 +15,14 @@ public sealed class SendPacer
     private const int SameSteer = 2;
     private const int SameWheelRpm = 40;
 
+    public const long EarlyGapMs = 20;
+    private const float EarlyMetres = 0.05f;
+    private const float EarlyRotation = 0.99985f;
+    private const float EarlySpeed = 0.3f;
+    private const int EarlySteer = 4;
+    private const int EarlyPedal = 51;
+
+    private CarState _sent;
     private CarState _anchor;
     private bool _hasAnchor;
     private long _movedMs;
@@ -42,6 +50,25 @@ public sealed class SendPacer
             return false;
         _sentMs = nowMs;
         return true;
+    }
+
+    public void Sent(in CarState state) => _sent = state;
+
+    // the car left the path others draw from the last state, the next one can't wait for its turn
+    public bool Diverged(in CarState state)
+    {
+        var seconds = (state.TimeMs - _sent.TimeMs) / 1000f;
+        if (seconds <= 0f || state.Scene != _sent.Scene)
+            return false;
+        var spin = _sent.AngularVelocity;
+        var angle = spin.Length() * seconds;
+        var rotation = angle > 1e-5f ? Quaternion.Normalize(Quaternion.CreateFromAxisAngle(Vector3.Normalize(spin), angle) * _sent.Rotation) : _sent.Rotation;
+        return Vector3.DistanceSquared(state.Position, _sent.Position + _sent.Velocity * seconds) > EarlyMetres * EarlyMetres
+            || Math.Abs(Quaternion.Dot(state.Rotation, rotation)) < EarlyRotation
+            || Vector3.DistanceSquared(state.Velocity, _sent.Velocity) > EarlySpeed * EarlySpeed
+            || Math.Abs(state.Steer - _sent.Steer) > EarlySteer
+            || Math.Abs(state.Gas - _sent.Gas) > EarlyPedal
+            || Math.Abs(state.Brake - _sent.Brake) > EarlyPedal;
     }
 }
 

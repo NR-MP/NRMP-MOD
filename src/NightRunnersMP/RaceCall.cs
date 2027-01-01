@@ -174,7 +174,11 @@ internal sealed class RaceCall
         _caller = _race.Lender() ?? throw new InvalidOperationException("No racer to lend a character");
         _callerName = _caller.aiRacer_characterName;
         _caller.aiRacer_characterName = rival.Tag;
+#if GAME_ONLINE
+        if (!_phone.TryCreateRun(PhoneCallType.MeetSpotBetting, _caller, rival.Tag, null, outgoing, out _run))
+#else
         if (!_phone.TryCreateRun(PhoneCallType.MeetSpotBetting, _caller, null, outgoing, out _run))
+#endif
             throw new InvalidOperationException("The phone can't call right now");
 
         _phone.pendingCall_ = null;
@@ -186,7 +190,11 @@ internal sealed class RaceCall
         _phone.RaiseForCall();
         _run.PickUpTimer = 0f;
 
+#if GAME_ONLINE
+        _session = new PhoneCallSession(PhoneCallType.MeetSpotBetting, _caller, rival.Tag, null, outgoing, !outgoing, _run.SessionToken);
+#else
         _session = new PhoneCallSession(PhoneCallType.MeetSpotBetting, _caller, null, outgoing, !outgoing, _run.SessionToken);
+#endif
         _run.Session = _session;
         _session.Bind(_phone, _run);
         if (outgoing)

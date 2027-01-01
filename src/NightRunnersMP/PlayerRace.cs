@@ -258,7 +258,7 @@ internal sealed class PlayerRace
         _go = true;
         if (opponent != null)
             opponent.racer_racerIsReady = true;
-        _log.LogInfo($"Start lights released {(DateTime.UtcNow.Ticks - _goGot) / TimeSpan.TicksPerMillisecond} ms after the go came in");
+        _log.LogDebug($"Start lights released {(DateTime.UtcNow.Ticks - _goGot) / TimeSpan.TicksPerMillisecond} ms after the go came in");
     }
 
     public void OnResult(byte winner, int winnerMs, int loserMs)
@@ -370,7 +370,7 @@ internal sealed class PlayerRace
     {
         var host = _host;
         var god = GodConstant.Instance;
-        _log.LogInfo($"Race ended here: contested {_endContested}, won {_endWon}, {_endWhy}");
+        _log.LogDebug($"Race ended here: contested {_endContested}, won {_endWon}, {_endWhy}");
         if (_endContested)
         {
             god.race_playerWonLastRace = _endWon;
@@ -431,7 +431,7 @@ internal sealed class PlayerRace
 
             _stage = Stage.Loading;
             _deadline = Time.unscaledTime + LoadTimeoutSeconds;
-            _log.LogInfo($"Race {(RaceId)_raceId} for {_wager:N0} against {_rival.Tag}, second {_second}");
+            _log.LogInfo($"Race {(RaceId)_raceId} for {_wager:N0} against {_rival.Tag}");
         }
         catch (Exception e)
         {
@@ -492,7 +492,7 @@ internal sealed class PlayerRace
             _host = UnityEngine.Object.FindObjectOfType<RaceHost>();
             if (_host == null)
                 return;
-            _log.LogInfo($"Race host found in phase {_host.Phase}");
+            _log.LogDebug($"Race host found in phase {_host.Phase}");
             _stage = Stage.Staged;
         }
 
@@ -599,7 +599,7 @@ internal sealed class PlayerRace
         if (god == null)
             return;
         var first = _host.finishOrder_ != null && _host.finishOrder_.Count > 0 ? _host.finishOrder_[0] : null;
-        _log.LogInfo($"Payout at {when}: winner {_winner} me {_myId}, game won {_host.lastRoundWon_}, first {(first == null ? "nobody" : first == _host.playerCar_ ? "me" : "rival")}, "
+        _log.LogDebug($"Payout at {when}: winner {_winner} me {_myId}, game won {_host.lastRoundWon_}, first {(first == null ? "nobody" : first == _host.playerCar_ ? "me" : "rival")}, "
             + $"wager {_wager:N0}, cash {_moneyAtStart:N0} > {god.player_Money:N0}, loan {_loanAtStart:N0} > {god.player_bettingLoanMoney:N0}, "
             + $"reward {god.race_rewardMoney:N0}, profit {god.race_rewardProfit:N0}, debt {god.race_rewardDebt:N0}");
     }
@@ -659,7 +659,7 @@ internal sealed class PlayerRace
             }
         }
         if (fixedUp > 0)
-            _log.LogInfo($"Switched {fixedUp} rival renderers back on in {_loggedPhase}");
+            _log.LogDebug($"Switched {fixedUp} rival renderers back on in {_loggedPhase}");
     }
 
     // only a log, must never touch the race
@@ -673,7 +673,7 @@ internal sealed class PlayerRace
             var line = $"Rival in {phase}: data {_rival.Interp.HasData}, scene {_rival.Interp.Scene} here {scene}, placeholder {(shadow != null ? shadow.activeInHierarchy : false)}";
             if (car == null)
             {
-                _log.LogInfo($"{line}, no car");
+                _log.LogDebug($"{line}, no car");
                 return;
             }
             var total = 0;
@@ -686,7 +686,7 @@ internal sealed class PlayerRace
             }
             var opponent = _host.opponentCar_;
             var parent = car.transform.parent;
-            _log.LogInfo($"{line}, car active {car.activeSelf}/{car.activeInHierarchy}, parent {(parent != null ? parent.name : "none")}, layer {car.layer}, renderers {on}/{total}, broken {RemoteBuilds.Broken(car)}, "
+            _log.LogDebug($"{line}, car active {car.activeSelf}/{car.activeInHierarchy}, parent {(parent != null ? parent.name : "none")}, layer {car.layer}, renderers {on}/{total}, broken {RemoteBuilds.Broken(car)}, "
                 + $"at {car.transform.position}, npc at {(opponent != null ? opponent.transform.position : default)}, me at {(_host.playerCar_ != null ? _host.playerCar_.transform.position : default)}");
         }
         catch (Exception e)
@@ -724,7 +724,7 @@ internal sealed class PlayerRace
             if (!_restaging)
             {
                 _restaging = true;
-                _log.LogInfo("Jumped the start");
+                _log.LogDebug("Jumped the start");
                 _send(w => w.Put((byte)MsgType.RaceJumped));
             }
             if (opponent != null)
@@ -795,7 +795,7 @@ internal sealed class PlayerRace
             if (Time.unscaledTime < _nextPositionLog)
                 return;
             _nextPositionLog = Time.unscaledTime + PositionLogSeconds;
-            _log.LogInfo($"Race position {_host.session_.PlayerPosition}, gap {_host.session_.Gap:0} m, rival at {ai.Progress:0}");
+            _log.LogDebug($"Race position {_host.session_.PlayerPosition}, gap {_host.session_.Gap:0} m, rival at {ai.Progress:0}");
         }
         catch (Exception e)
         {
@@ -826,7 +826,7 @@ internal sealed class PlayerRace
         if (!_resultLogged)
         {
             _resultLogged = true;
-            _log.LogInfo($"Race result: {(won ? "won" : "lost")}, {_winnerMs} ms vs {_loserMs} ms, game had won {_host.lastRoundWon_}");
+            _log.LogInfo($"Race result: {(won ? "won" : "lost")}, {_winnerMs} ms vs {_loserMs} ms");
             if (_outro && _host.lastRoundWon_ != won)
                 _log.LogWarning("Race result came after the outro started, the game pays its own call");
         }

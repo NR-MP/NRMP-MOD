@@ -127,7 +127,7 @@ internal sealed class TrafficSync
         _share = share;
         _batchAt = Time.unscaledTime;
         _traffic.Following = Following;
-        _log.LogInfo(authority == TrafficWire.NoAuthority ? "Traffic: own traffic"
+        _log.LogDebug(authority == TrafficWire.NoAuthority ? "Traffic: own traffic"
             : authority == _myId ? (share ? "Traffic: sharing my traffic" : "Traffic: own traffic, nobody near")
             : $"Traffic: showing traffic from player {authority}");
     }
@@ -252,6 +252,10 @@ internal sealed class TrafficSync
     private static bool Paused()
     {
         var god = GodConstant.Instance;
+#if GAME_ONLINE
+        if (PhotoLive.Open)
+            return false;
+#endif
         return god != null && (god.gameIsPaused || god.freezeAllVehicles);
     }
 
@@ -375,7 +379,7 @@ internal sealed class TrafficSync
         if (_traffic.Following == hostGone)
         {
             _traffic.Following = !hostGone;
-            _log.LogInfo(hostGone ? "Traffic: host went quiet, own traffic for now" : "Traffic: host is back, showing the shared traffic");
+            _log.LogDebug(hostGone ? "Traffic: host went quiet, own traffic for now" : "Traffic: host is back, showing the shared traffic");
         }
         if (hostGone)
         {
@@ -444,7 +448,7 @@ internal sealed class TrafficSync
         if (status == _status)
             return;
         _status = status;
-        _log.LogInfo(status);
+        _log.LogDebug(status);
     }
 
     private bool Rent(TrafficCoordinator coordinator, GameObjectPool pool, Ghost ghost, Vector3 position, Quaternion rotation)

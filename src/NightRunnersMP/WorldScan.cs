@@ -13,19 +13,19 @@ internal static class WorldScan
 
     public static string Run(ManualLogSource log, GodConstant god, Vector3 from)
     {
-        log.LogInfo($"Scan at {from}, no entry {god.noEntryToLocationsOrPause}, intro done {god.player_hasCompletedIntro}");
+        log.LogDebug($"Scan at {from}, no entry {god.noEntryToLocationsOrPause}, intro done {god.player_hasCompletedIntro}");
         var lines = 0;
         foreach (var entry in Object.FindObjectsOfType<changeScene>(true))
-            log.LogInfo($"Scan entry {Describe(entry.transform, from)} scene {entry.sceneToLoad_} '{entry.changeSceneName}' canEnter {entry.canEnter} failed {entry.failedEntry} gas {entry.isGasStation}");
+            log.LogDebug($"Scan entry {Describe(entry.transform, from)} scene {entry.sceneToLoad_} '{entry.changeSceneName}' canEnter {entry.canEnter} failed {entry.failedEntry} gas {entry.isGasStation}");
         foreach (var text in Object.FindObjectsOfType<TMPro.TMP_Text>(true))
         {
             if (Near(text.transform, from) && lines++ < MaxLines)
-                log.LogInfo($"Scan text {Describe(text.transform, from)}: {text.text}");
+                log.LogDebug($"Scan text {Describe(text.transform, from)}: {text.text}");
         }
         foreach (var item in Object.FindObjectsOfType<Transform>(true))
         {
             if (Near(item, from) && Names.IsMatch(item.name) && lines++ < MaxLines)
-                log.LogInfo($"Scan object {Describe(item, from)}");
+                log.LogDebug($"Scan object {Describe(item, from)}");
         }
         return $"Scanned, {lines} lines in the log";
     }

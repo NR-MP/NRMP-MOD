@@ -12,7 +12,7 @@ namespace NightRunnersMP;
 // F7, mouse driven. game keys and mouse off while open. have to ask the game's cursor system for a free cursor or it relocks every frame
 internal sealed class MultiplayerMenu
 {
-    private enum Page { Home, Teleport, Crew, Players, Cars, Profile, Settings }
+    private enum Page { Home, Teleport, Crew, Players, Cars, Profile, Settings, Servers, Character, Rooms }
 
     private enum Tab { Places, Players, Maps }
 
@@ -24,7 +24,11 @@ internal sealed class MultiplayerMenu
     private const float AvatarIndent = 58f;
 
     private static readonly Color ScreenDim = new(0f, 0f, 0f, 0.5f);
-    private static readonly Page[] Destinations = { Page.Teleport, Page.Cars, Page.Crew, Page.Players, Page.Profile, Page.Settings };
+    private static readonly Page[] Plain = { Page.Teleport, Page.Cars, Page.Crew, Page.Players, Page.Character, Page.Profile, Page.Settings };
+    private static readonly Page[] WithRooms = { Page.Rooms, Page.Teleport, Page.Cars, Page.Crew, Page.Players, Page.Character, Page.Profile, Page.Settings };
+    private const int MaxCodeLength = Protocol.RoomCodeLength;
+    private const int MaxPasswordLength = 64;
+    private const int MaxAddressLength = 64;
 
     private readonly ManualLogSource _log;
     private readonly CarPicker _picker;
@@ -35,10 +39,22 @@ internal sealed class MultiplayerMenu
     private readonly Teleports.Locate _locate;
     private readonly Action _applyCollisions;
     private readonly Traffic _traffic;
-    private readonly Action<Remote> _report;
     private readonly NetStats _stats;
     private readonly Spectate _spectate;
     private readonly Func<bool> _canWatch;
+    private readonly ServerBrowser _browser;
+    private readonly Action<string, int, string> _join;
+    private readonly Online _online;
+    private Page[] Destinations => _online.Active ? WithRooms : Plain;
+    private string _roomDraft = "";
+    private bool _typingRoom;
+    private bool _typingCode;
+    private bool _privateRoom;
+    private bool _connected;
+    private string _password = "";
+    private string _passwordFor = "";
+    private string _address = "";
+    private bool _typingAddress;
     private readonly Il2CppSystem.Object _cursorOwner = new();
     private MenuUi _ui;
     private Il2CppSystem.IDisposable _cursor;
@@ -78,9 +94,12 @@ internal sealed class MultiplayerMenu
 
     public int Ping { get; set; } = -1;
 
-    public MultiplayerMenu(ManualLogSource log, CarPicker picker, CrewState crews, PlayerRace race, Teleports teleports, Maps maps, Teleports.Locate locate, Action applyCollisions, Traffic traffic, Action<Remote> report,
-        NetStats stats, Spectate spectate, Func<bool> canWatch)
+    public MultiplayerMenu(ManualLogSource log, CarPicker picker, CrewState crews, PlayerRace race, Teleports teleports, Maps maps, Teleports.Locate locate, Action applyCollisions, Traffic traffic,
+        NetStats stats, Spectate spectate, Func<bool> canWatch, ServerBrowser browser, Action<string, int, string> join, Online online)
     {
+        _online = online;
+        _browser = browser;
+        _join = join;
         _stats = stats;
         _spectate = spectate;
         _canWatch = canWatch;
@@ -93,12 +112,12 @@ internal sealed class MultiplayerMenu
         _locate = locate;
         _applyCollisions = applyCollisions;
         _traffic = traffic;
-        _report = report;
     }
 
     public void Draw(bool connected, bool blocked, string myName, Texture2D myPicture, bool hasPicture, ICollection<Remote> remotes, RCC_CarControllerV3 car)
     {
-        if (!connected)
+        _connected = connected;
+        if (!connected && !(_open && _page == Page.Servers))
         {
             if (_open)
                 SetOpen(false);
@@ -106,6 +125,11 @@ internal sealed class MultiplayerMenu
         }
         ReadCar(car);
         var e = Event.current;
+#if GAME_ONLINE
+        // the game's own ONLINE page is the menu here
+        if (!_open)
+            return;
+#endif
         if (e.type == EventType.KeyDown && e.keyCode == ToggleKey && !blocked)
         {
             if (!_open)
@@ -164,6 +188,15 @@ internal sealed class MultiplayerMenu
                 case Page.Settings:
                     DrawSettings();
                     break;
+                case Page.Servers:
+                    DrawServers();
+                    break;
+                case Page.Character:
+                    DrawCharacter();
+                    break;
+                case Page.Rooms:
+                    DrawRooms();
+                    break;
             }
             DrawSoftKeys();
         }
@@ -187,6 +220,9 @@ internal sealed class MultiplayerMenu
         Page.Teleport => "",
         Page.Profile => "Your profile",
         Page.Settings => "Settings",
+        Page.Character => "Pick your character",
+        Page.Servers => "Pick a server",
+        Page.Rooms => "Pick a room",
         _ => "Select a destination",
     };
 
@@ -204,6 +240,14 @@ internal sealed class MultiplayerMenu
         Page.Cars => "Click a car, then add it to your garage.",
         Page.Crew when _crews.Mine == null => "Type a name to start a crew.",
         Page.Settings => "Only changes your own game.",
+        Page.Character when Characters.Rows.Count == 0 => "The list shows once you're out in the world.",
+        Page.Character => "Who other players see when you're on foot. You can't see yourself.",
+        Page.Servers when _typingAddress => "Type the server's address, like 12.34.56.78 or 12.34.56.78:7777, then press Enter.",
+        Page.Servers => _browser.Status,
+        Page.Rooms when _typingRoom => "Type a name for your room, then press Enter.",
+        Page.Rooms when _typingCode => "Type the room's code, then press Enter.",
+        Page.Rooms when _online.InOwnRoom => $"Your room's code is {_online.Room.Code}. Give it to whoever you want in.",
+        Page.Rooms => "Everyone on a server starts in the HUB. A room is your own lobby on it.",
         Page.Players => "Race: walk up to a car at a PA, or flash your headlights twice behind one on the road.",
         Page.Profile => $"{ToggleKey} or Esc closes the menu.",
         _ => "Click a row twice, or select it and press the red key.",
@@ -221,9 +265,10 @@ internal sealed class MultiplayerMenu
 
     private void DrawSoftKeys()
     {
-        if (_ui.SoftKey(0, _page == Page.Home ? "Close" : "Back", false, true))
+        var last = _page == Page.Home || !_connected;
+        if (_ui.SoftKey(0, last ? "Close" : "Back", false, true))
         {
-            if (_page == Page.Home)
+            if (last)
                 SetOpen(false);
             else
                 Open(Page.Home);
@@ -274,11 +319,13 @@ internal sealed class MultiplayerMenu
             _ui.RowNumber(rect, i + 1);
             var (title, subtitle, right) = Destinations[i] switch
             {
+                Page.Rooms => ("ROOMS", _online.InOwnRoom ? _online.Room.Name : "HUB", _online.Room != null ? $"{_online.Room.Members.Count:00}/{_online.Room.Max}" : null),
                 Page.Teleport => ("TELEPORT", _maps.Current?.Name ?? "Places, players and maps", null),
                 Page.Crew => ("CREW", _crews.Mine?.Name ?? "No crew yet", null),
                 Page.Players => ("PLAYERS", "Everyone on this server", $"{players:00}/{Protocol.MaxPlayers}"),
                 Page.Settings => ("SETTINGS", "Your game", null),
                 Page.Cars => ("CARS", "Spawn any car into your garage", null),
+                Page.Character => ("CHARACTER", Characters.Worn, null),
                 _ => ("PROFILE", myName, (string)null),
             };
             _ui.RowText(rect, title, subtitle, right);
@@ -364,7 +411,7 @@ internal sealed class MultiplayerMenu
         {
             var atPa = map.Length == 0 && remote.Interp.Scene != road;
             var place = _teleports.ToPlayer(remote, _locate, atPa, map.Length > 0);
-            place.Kind = remote.Racing ? "IN A RACE" : remote.Spectating ? "WATCHING A RACE" : atPa ? "AT A PA" : "ON THE ROAD";
+            place.Kind = remote.Racing ? "IN A RACE" : remote.Ride.Phase == RidePhase.Riding ? "RIDING ALONG" : remote.Spectating ? "WATCHING A RACE" : atPa ? "AT A PA" : "ON THE ROAD";
             _here.Add(place);
         }
         return _here;
@@ -465,6 +512,194 @@ internal sealed class MultiplayerMenu
                 _applyCollisions();
             }
         }, canSelect: false);
+    }
+
+    // row 0 is random, the game's figures follow
+    private void DrawCharacter()
+    {
+        if (_fresh)
+            Characters.Scan(_log);
+        var rows = Characters.Rows;
+        _primary = "Wear";
+        _primaryAction = () => WearCharacter(_selected);
+        DrawList(MenuUi.List, rows.Count + 1, (rect, i) =>
+        {
+            _ui.RowNumber(rect, i + 1);
+            if (i == 0)
+                _ui.RowText(rect, "RANDOM", "Whoever is free", Characters.Picked ? null : "WORN");
+            else
+                _ui.RowText(rect, rows[i - 1].Name, rows[i - 1].CrewName, Characters.Wears(rows[i - 1]) ? "WORN" : null);
+        }, WearCharacter);
+    }
+
+    private void WearCharacter(int row)
+    {
+        if (row <= 0 || row > Characters.Rows.Count)
+            Characters.WearRandom();
+        else
+            Characters.Wear(Characters.Rows[row - 1]);
+    }
+
+    private void DrawServers()
+    {
+        if (_fresh)
+            _browser.Tick();
+        var rows = _browser.Rows;
+        var area = MenuUi.List;
+        var picked = _selected < rows.Count ? rows[_selected] : null;
+        var key = picked != null ? $"{picked.Server.Host}:{picked.Server.Port}" : "";
+        if (key != _passwordFor)
+        {
+            // the saved password only ever goes back to the server it was saved for
+            _password = picked is { Saved: true } ? NetBehaviour.JoinKey ?? "" : "";
+            _passwordFor = key;
+        }
+        var locked = picked != null && picked.Server.Password;
+        var typed = locked || picked is { Unlisted: true };
+        var field = new Rect(area.x + 120, area.y, area.width - 120 - (ButtonWidth + 12) * 2, 48);
+        if (_typingAddress)
+        {
+            GUI.Label(new Rect(area.x, area.y, 120, 48), "ADDRESS", _ui.Small);
+            _ui.Input(field, _address);
+        }
+        else if (typed)
+        {
+            GUI.Label(new Rect(area.x, area.y, 120, 48), "PASSWORD", _ui.Small);
+            _ui.Input(field, new string('*', _password.Length));
+        }
+        else
+        {
+            GUI.Label(new Rect(area.x, area.y, field.xMax - area.x, 48), picked != null ? "NO PASSWORD ON THIS SERVER" : "", _ui.Small);
+        }
+        if (_ui.Button(new Rect(area.xMax - ButtonWidth * 2 - 12, area.y + 8, ButtonWidth, 32), _typingAddress ? "CANCEL" : "ADDRESS"))
+        {
+            _typingAddress = !_typingAddress;
+            _address = "";
+        }
+        if (_ui.Button(new Rect(area.xMax - ButtonWidth, area.y + 8, ButtonWidth, 32), "REFRESH"))
+            _browser.Refresh();
+
+        _primary = _typingAddress ? "Add" : "Join";
+        if (_typingAddress)
+            _primaryAction = AddAddress;
+        else if (picked != null && NetBehaviour.CanJoin(picked.Server) && (!locked || _password.Length > 0))
+            _primaryAction = JoinPicked;
+        DrawList(new Rect(area.x, area.y + 56, area.width, area.height - 56), rows.Count, (rect, i) =>
+        {
+            var row = rows[i];
+            var server = row.Server;
+            var state = !NetBehaviour.CanJoin(server) ? "OTHER NRMP VERSION" : row.Heard ? $"{row.Ping} ms" : "NO ANSWER YET";
+            var title = server.Password ? $"{server.Name}  ·  LOCKED" : server.Name;
+            _ui.RowText(rect, title, $"{server.Host}:{server.Port}  ·  {state}{(row.Saved ? "  ·  LAST JOINED" : "")}", $"{server.Players:00}/{server.Max}", 14f);
+        }, i =>
+        {
+            if (_primaryAction != null && !_typingAddress)
+                JoinPicked();
+        });
+    }
+
+    private void DrawRooms()
+    {
+        if (_fresh)
+            _online.RefreshList(Time.unscaledTime);
+        var rows = _online.Listed;
+        var area = MenuUi.List;
+        var field = new Rect(area.x + 120, area.y, area.width - 120 - (ButtonWidth + 12) * 2, 48);
+        if (_typingRoom || _typingCode)
+        {
+            GUI.Label(new Rect(area.x, area.y, 120, 48), _typingRoom ? "NAME" : "CODE", _ui.Small);
+            _ui.Input(field, _roomDraft);
+        }
+        else
+        {
+            GUI.Label(new Rect(area.x, area.y, field.xMax - area.x, 48), _online.InOwnRoom ? $"IN {_online.Room.Name.ToUpperInvariant()}" : "IN THE HUB", _ui.Small);
+        }
+        if (_ui.Button(new Rect(area.xMax - ButtonWidth * 2 - 12, area.y + 8, ButtonWidth, 32), _typingRoom || _typingCode ? "CANCEL" : "NEW ROOM"))
+        {
+            _typingRoom = !_typingRoom && !_typingCode;
+            _typingCode = false;
+            _roomDraft = "";
+        }
+        if (_ui.Button(new Rect(area.xMax - ButtonWidth, area.y + 8, ButtonWidth, 32), _typingRoom ? (_privateRoom ? "PRIVATE" : "PUBLIC") : "CODE"))
+        {
+            if (_typingRoom)
+            {
+                _privateRoom = !_privateRoom;
+            }
+            else
+            {
+                _typingCode = !_typingCode;
+                _roomDraft = "";
+            }
+        }
+
+        var picked = _selected < rows.Count ? rows[_selected].Code : null;
+        _primary = _typingRoom ? "Create" : "Join";
+        if (_typingRoom && _roomDraft.Trim().Length > 0)
+            _primaryAction = () =>
+            {
+                _online.Create(_roomDraft.Trim(), _privateRoom);
+                SetOpen(false);
+            };
+        else if (_typingCode && _roomDraft.Trim().Length > 0)
+            _primaryAction = () => JoinRoom(_roomDraft);
+        else if (!_typingRoom && !_typingCode && picked != null && picked != (_online.Room?.Code ?? ""))
+            _primaryAction = () => JoinRoom(picked);
+        DrawList(new Rect(area.x, area.y + 56, area.width, area.height - 56), rows.Count, (rect, i) =>
+        {
+            var room = rows[i];
+            var here = room.Code == (_online.Room?.Code ?? "");
+            var friends = room.Friends > 0 ? $"  ·  {room.Friends} FRIEND{(room.Friends == 1 ? "" : "S")}" : "";
+            _ui.RowText(rect, room.Name, $"{(room.Code.Length == 0 ? "Where everyone starts" : room.Code)}{(here ? "  ·  YOU'RE HERE" : "")}{friends}", $"{room.Players:00}/{room.Max}", 14f);
+        }, i =>
+        {
+            if (_primaryAction != null && !_typingRoom && !_typingCode)
+                _primaryAction();
+        });
+    }
+
+    private void JoinRoom(string code)
+    {
+        _online.Join(code);
+        _typingCode = false;
+        _roomDraft = "";
+        SetOpen(false);
+    }
+
+    private bool RoomKey(Event e)
+    {
+        if (_typingRoom)
+            return Type(e, ref _roomDraft, Protocol.MaxRoomNameLength);
+        if (_typingCode)
+            return Type(e, ref _roomDraft, MaxCodeLength);
+        return e.keyCode is KeyCode.Return or KeyCode.KeypadEnter;
+    }
+
+    private void AddAddress()
+    {
+        var text = _address.Trim();
+        var port = Protocol.DefaultPort;
+        var colon = text.LastIndexOf(':');
+        if (colon >= 0 && (!int.TryParse(text.Substring(colon + 1), out port) || port is < 1 or > 65535))
+            return;
+        var host = colon >= 0 ? text.Substring(0, colon) : text;
+        if (host.Split('.').Length != 4 || !System.Net.IPAddress.TryParse(host, out _))
+            return;
+        _selected = _browser.Add(host, port);
+        _listPage = 0;
+        _typingAddress = false;
+        _address = "";
+    }
+
+    private void JoinPicked()
+    {
+        var rows = _browser.Rows;
+        if (_selected >= rows.Count)
+            return;
+        var server = rows[_selected].Server;
+        _log.LogInfo($"Joining {server.Name} at {server.Host}:{server.Port}");
+        _join(server.Host, server.Port, server.Password || rows[_selected].Unlisted ? _password : "");
+        SetOpen(false);
     }
 
     private void DrawProfile(string myName, Texture2D picture, bool hasPicture)
@@ -611,15 +846,8 @@ internal sealed class MultiplayerMenu
             _ui.RowText(rect, name, who == null ? MyNetwork() : Network(who, remotes, car), null, AvatarIndent);
             if (who == null || who.IsBot)
                 return;
-            if (_ui.Button(ButtonIn(rect, 0), "REPORT"))
-            {
+            if (who.Racing && !_spectate.Active && _canWatch() && _ui.Button(ButtonIn(rect, 0), "WATCH") && _spectate.Start(who, car))
                 SetOpen(false);
-                _report(who);
-            }
-            else if (who.Racing && !_spectate.Active && _canWatch() && _ui.Button(ButtonIn(rect, 1), "WATCH") && _spectate.Start(who, car))
-            {
-                SetOpen(false);
-            }
         }, canSelect: false);
     }
 
@@ -636,7 +864,7 @@ internal sealed class MultiplayerMenu
             line += rival != null ? $"  ·  racing {rival.Name}" : "  ·  racing";
         }
         else if (remote.Spectating)
-            line += "  ·  watching a race";
+            line += remote.Ride.Phase == RidePhase.Riding ? "  ·  riding along" : "  ·  watching a race";
         else if (car != null && remote.Shown && remote.LocalPosition is Vector3 position)
             line += $"  ·  {Vector3.Distance(position, car.transform.position):0} m away";
         return line;
@@ -709,6 +937,13 @@ internal sealed class MultiplayerMenu
             SetOpen(true);
     }
 
+    public void OpenServers()
+    {
+        Open(Page.Servers);
+        if (!_open)
+            SetOpen(true);
+    }
+
     private void Open(Page page)
     {
         _page = page;
@@ -717,6 +952,19 @@ internal sealed class MultiplayerMenu
             _tab = Tab.Places;
             _maps.Scan();
             _places = _maps.Current != null ? _maps.Places() : NearestFirst(_teleports.Places());
+        }
+        if (page == Page.Rooms)
+        {
+            _typingRoom = false;
+            _typingCode = false;
+            _roomDraft = "";
+            _online.RefreshList(Time.unscaledTime, true);
+        }
+        if (page == Page.Servers)
+        {
+            _passwordFor = "";
+            _typingAddress = false;
+            _browser.Refresh();
         }
         _selected = 0;
         _listPage = 0;
@@ -731,7 +979,9 @@ internal sealed class MultiplayerMenu
         if (car == null || GodConstant.Instance?.scene_currentType != GodConstant.Scene_currentType.FREEROAM)
             return places;
         var from = car.transform.position;
-        var far = places.ToDictionary(p => p, p => p.Pose(out var at, out _) ? (at - from).sqrMagnitude : float.MaxValue);
+        var far = new Dictionary<Teleports.Place, float>();
+        foreach (var p in places)
+            far[p] = p.Pose(out var at, out _) ? (at - from).sqrMagnitude : float.MaxValue;
         return places.OrderBy(p => p.Kind == "PA" ? "" : p.Kind, StringComparer.Ordinal).ThenBy(p => far[p]).ToList();
     }
 
@@ -744,6 +994,20 @@ internal sealed class MultiplayerMenu
         }
         else if (_page == Page.Crew && _crews.Mine == null && Type(e, ref _crewDraft, Protocol.MaxCrewLength))
             CreateCrew();
+        else if (_page == Page.Servers && ServerKey(e))
+            _primaryAction?.Invoke();
+        else if (_page == Page.Rooms && RoomKey(e))
+            _primaryAction?.Invoke();
+    }
+
+    private bool ServerKey(Event e)
+    {
+        if (_typingAddress)
+            return Type(e, ref _address, MaxAddressLength);
+        var rows = _browser.Rows;
+        if (_selected < rows.Count && (rows[_selected].Server.Password || rows[_selected].Unlisted))
+            return Type(e, ref _password, MaxPasswordLength);
+        return e.keyCode is KeyCode.Return or KeyCode.KeypadEnter;
     }
 
     // true on Enter

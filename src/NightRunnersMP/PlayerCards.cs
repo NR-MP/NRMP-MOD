@@ -164,7 +164,7 @@ internal sealed class PlayerCards
         {
             var asset = _ui.textLines[0].textLine.text_?.font;
             Avatars.TagFont = asset != null ? asset.sourceFontFile : null;
-            _log.LogInfo($"Card font {(asset != null ? asset.name : "none")}, usable for name tags: {Avatars.TagFont != null}");
+            _log.LogDebug($"Card font {(asset != null ? asset.name : "none")}, usable for name tags: {Avatars.TagFont != null}");
         }
         catch (System.Exception e)
         {

@@ -29,11 +29,24 @@ internal sealed class ChatBox
     private static readonly Color NoticeColor = new(1f, 0.85f, 0.4f);
     private static readonly Color CrewColor = new(0.45f, 1f, 0.55f);
     private static readonly Color Shadow = new(0f, 0f, 0f, 0.9f);
+    // the game's own two reds for staff, so no player name is red
+    public static readonly Color AdminColor = new(1f, 0.15f, 0.15f);
+    public static readonly Color ModeratorColor = new(1f, 0.42f, 0.4f);
     private static readonly Color[] Names =
     {
-        new(1f, 0.35f, 0.35f), new(0.4f, 0.7f, 1f), new(0.45f, 1f, 0.45f), new(1f, 0.8f, 0.3f),
+        new(0.8f, 0.85f, 1f), new(0.4f, 0.7f, 1f), new(0.45f, 1f, 0.45f), new(1f, 0.8f, 0.3f),
         new(1f, 0.5f, 1f), new(0.35f, 1f, 1f), new(1f, 0.6f, 0.25f), new(0.75f, 0.6f, 1f),
     };
+
+    // the number is what's saved and sent, so new ones only go at the end
+    public static readonly (string Name, Color Color)[] Picks =
+    {
+        ("Auto", default), ("Silver", Names[0]), ("Blue", Names[1]), ("Cyan", Names[5]), ("Mint", new(0.55f, 1f, 0.8f)), ("Green", Names[2]),
+        ("Lime", new(0.75f, 1f, 0.3f)), ("Yellow", new(1f, 1f, 0.4f)), ("Gold", Names[3]), ("Orange", Names[6]), ("Pink", new(1f, 0.7f, 0.9f)),
+        ("Magenta", Names[4]), ("Purple", Names[7]),
+    };
+
+    public static int Picked;
 
     private readonly ManualLogSource _log;
     private readonly Action<string> _send;
@@ -56,28 +69,71 @@ internal sealed class ChatBox
         _send = send;
     }
 
-    public void Add(string from, int slot, Texture2D picture, bool hasPicture, string text) =>
-        AddLine(from, Names[slot % Names.Length], picture, hasPicture, text);
+    // on 3.4.6 the game's own chat window can show the lines and take the typing instead
+    public static Func<bool> GameChat;
+    // the chat switch in the game's own settings
+    public static Func<bool> Off;
+    public Func<int, Staff> StaffOf;
+    public Func<string, Color?> CrewColour;
+    public Func<int, int> PickOf;
+    public static Action<long, string, string, bool> GameLine;
+    public static Action<long> GameHide;
+    public Func<int> Me;
+
+    public void Add(string from, string crew, int slot, Texture2D picture, bool hasPicture, string text) =>
+        AddLine(from, NameColor(slot), picture, hasPicture, text, 0, slot == Me?.Invoke(), crew);
+
+    public Color NameColor(int slot) => NameColor(slot, StaffOf?.Invoke(slot) ?? Staff.None, PickOf?.Invoke(slot) ?? 0);
+
+    private static Color NameColor(int slot, Staff staff, int pick) => staff switch
+    {
+        Staff.Admin => AdminColor,
+        Staff.Moderator => ModeratorColor,
+        _ => pick > 0 && pick < Picks.Length ? Picks[pick].Color : Names[slot % Names.Length],
+    };
 
     public void AddCrew(string from, Texture2D picture, bool hasPicture, string text) =>
         AddLine($"(CREW) {from}", CrewColor, picture, hasPicture, text);
 
     public void AddNotice(string text) => AddLine("", NoticeColor, null, false, text);
 
-    private void AddLine(string from, Color color, Texture2D picture, bool hasPicture, string text)
+    // a line the server numbered, so a moderator can take it down later
+    public void AddSaid(long id, string from, string crew, int slot, Texture2D picture, bool hasPicture, string text) =>
+        AddLine(from, NameColor(slot), picture, hasPicture, text, id, slot == Me?.Invoke(), crew);
+
+    public void AddPast(long id, string from, string crew, int slot, Staff staff, int pick, Texture2D picture, bool hasPicture, string text) =>
+        AddLine(from, NameColor(slot, staff, pick), picture, hasPicture, text, id, false, crew);
+
+    public void Hide(long id)
+    {
+        GameHide?.Invoke(id);
+        var first = true;
+        foreach (var line in _lines)
+        {
+            if (line.Id != id)
+                continue;
+            line.Text = first ? "(taken down by a moderator)" : "";
+            first = false;
+        }
+    }
+
+    private void AddLine(string from, Color color, Texture2D picture, bool hasPicture, string text, long id = 0, bool own = false, string crew = "")
     {
         _log.LogInfo(from.Length > 0 ? $"Chat {from}: {text}" : $"Chat {text}");
+        GameLine?.Invoke(id, from, text, own);
         var first = true;
         foreach (var part in Wrap(text))
         {
             _lines.Add(new Line
             {
                 From = first ? from : "",
+                Crew = crew,
                 // wrapped lines have no name, so they'd get drawn in the name colour. only notices keep theirs
                 Color = first || from.Length == 0 ? color : Color.white,
                 Picture = first ? picture : null,
                 HasPicture = hasPicture,
                 Text = part,
+                Id = id,
             });
             first = false;
         }
@@ -103,6 +159,12 @@ internal sealed class ChatBox
     public void Draw(bool connected, bool blocked)
     {
         if (!connected)
+        {
+            if (IsTyping)
+                SetTyping(false);
+            return;
+        }
+        if (GameChat?.Invoke() == true || Off?.Invoke() == true)
         {
             if (IsTyping)
                 SetTyping(false);
@@ -160,6 +222,18 @@ internal sealed class ChatBox
         }
         var name = $"{line.From}: ";
         Text(x, y, name, line.Color);
+        if (line.Crew.Length > 0 && CrewColour?.Invoke(line.Crew) is Color crew)
+        {
+            // through the style like the name tags, GUI.color comes out darker
+            _style.normal.textColor = crew;
+            var saved = GUI.color;
+            GUI.color = Faded(Color.white);
+            var tag = new GUIContent($"[{line.Crew}]");
+            var size = _style.CalcSize(tag);
+            GUI.Label(new Rect(x, y, size.x, size.y), tag, _style);
+            GUI.color = saved;
+            _style.normal.textColor = Color.white;
+        }
         Text(x + _style.CalcSize(new GUIContent(name)).x, y, line.Text, Color.white);
     }
 
@@ -228,12 +302,6 @@ internal sealed class ChatBox
         }
     }
 
-    public void Type(string draft)
-    {
-        SetTyping(true);
-        _draft = draft;
-    }
-
     private void SetTyping(bool typing)
     {
         IsTyping = typing;
@@ -248,9 +316,11 @@ internal sealed class ChatBox
     private sealed class Line
     {
         public string From;
+        public string Crew;
         public Color Color;
         public Texture2D Picture;
         public bool HasPicture;
         public string Text;
+        public long Id;
     }
 }

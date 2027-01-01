@@ -92,7 +92,7 @@ internal sealed class PortGuard
         _log.LogWarning($"Prologue return {why}, {(pa != null ? $"sending you to {pa.Name}" : "no PA to send you to")}");
         if (pa == null)
         {
-            _notice("The trip back from C1 went wrong. Teleport out with F7");
+            _notice("The trip back from C1 went wrong. Teleport out with " + Maps.MenuPath);
             return;
         }
         _notice($"The trip back from C1 went wrong, sending you to {pa.Name}");

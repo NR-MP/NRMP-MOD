@@ -17,6 +17,7 @@ internal static class Avatars
     private const int SmallestFont = 10;
     private const int SmallestPixelFont = 4;
     private static readonly Color TagShadow = new(0f, 0f, 0f, 0.85f);
+    private static readonly Color TagNote = new(1f, 1f, 1f, 0.6f);
 
     // racer card font, once a card has been seen
     private const string GameFont = "Karma";
@@ -102,7 +103,7 @@ internal static class Avatars
     }
 
     // pixel > 1 draws the tag that many times smaller and blows it back up unfiltered, so it breaks into blocks with distance
-    public static void DrawTag(Vector2 screen, Remote remote, float fade, float scale, int pixel)
+    public static void DrawTag(Vector2 screen, Remote remote, float fade, float scale, int pixel, Color? name = null, GUIContent note = null)
     {
         if (fade <= 0f)
             return;
@@ -110,7 +111,7 @@ internal static class Avatars
             _tagStyle = new GUIStyle(GUI.skin.label) { font = TagFont, richText = false, wordWrap = false, clipping = TextClipping.Clip };
         if (pixel <= 1 || _pixelsFailed)
         {
-            DrawTag(screen, remote, fade, scale, Screen.width, Screen.height, SmallestFont);
+            DrawTag(screen, remote, fade, scale, Screen.width, Screen.height, SmallestFont, name, note);
             return;
         }
         var matrix = GUI.matrix;
@@ -124,7 +125,7 @@ internal static class Avatars
             if (remote.Avatar != null)
                 remote.Avatar.filterMode = FilterMode.Point;
             GUI.matrix = matrix * Matrix4x4.Scale(new Vector3(pixel, pixel, 1f));
-            DrawTag(screen / pixel, remote, fade, scale / pixel, Screen.width / (float)pixel, Screen.height / (float)pixel, SmallestPixelFont);
+            DrawTag(screen / pixel, remote, fade, scale / pixel, Screen.width / (float)pixel, Screen.height / (float)pixel, SmallestPixelFont, name, note);
         }
         catch (Exception e)
         {
@@ -141,7 +142,7 @@ internal static class Avatars
         }
     }
 
-    private static void DrawTag(Vector2 screen, Remote remote, float fade, float scale, float screenWidth, float screenHeight, int smallestFont)
+    private static void DrawTag(Vector2 screen, Remote remote, float fade, float scale, float screenWidth, float screenHeight, int smallestFont, Color? name, GUIContent note)
     {
         _tagStyle.fontSize = Mathf.Max(smallestFont, Mathf.RoundToInt(TagFontSize * scale));
 
@@ -150,8 +151,9 @@ internal static class Avatars
         var text = remote.TagContent;
         var textSize = _tagStyle.CalcSize(text);
         var textWidth = Mathf.Min(textSize.x, 200 * scale);
+        var noteWidth = note != null ? _tagStyle.CalcSize(note).x : 0f;
         var height = Mathf.Max(picSide, textSize.y) + pad * 2;
-        var width = pad + (picSide > 0 ? picSide + pad : 0) + textWidth + pad;
+        var width = pad + (picSide > 0 ? picSide + pad : 0) + textWidth + (note != null ? pad * 2 + noteWidth : 0) + pad;
         var box = new Rect(Mathf.Round(screen.x - width / 2f), Mathf.Round(screen.y - height), width, height);
         if (box.xMax < 0 || box.x > screenWidth || box.yMax < 0 || box.y > screenHeight)
             return;
@@ -166,8 +168,15 @@ internal static class Avatars
         var white = _tagStyle.normal.textColor;
         _tagStyle.normal.textColor = new Color(TagShadow.r, TagShadow.g, TagShadow.b, TagShadow.a * fade);
         GUI.Label(new Rect(label.x + 1, label.y + 1, label.width, label.height), text, _tagStyle);
-        _tagStyle.normal.textColor = white;
+        _tagStyle.normal.textColor = name ?? white;
         GUI.Label(label, text, _tagStyle);
+        _tagStyle.normal.textColor = white;
+        if (note != null)
+        {
+            _tagStyle.normal.textColor = TagNote;
+            GUI.Label(new Rect(label.xMax + pad * 2, label.y, noteWidth, textSize.y), note, _tagStyle);
+            _tagStyle.normal.textColor = white;
+        }
         // same spot, same style, so the crew's letters land exactly on the white ones
         if (remote.CrewColour is Color crew && remote.Crew.Length > 0)
         {
