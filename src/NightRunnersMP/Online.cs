@@ -278,9 +278,11 @@ internal sealed class Online
     public void Join(string code)
     {
         Start(MsgType.RoomJoin);
-        _writer.Put(code.Trim().ToUpperInvariant());
+        _writer.Put(BareCode(code));
         Ship();
     }
+
+    public static string BareCode(string code) => string.Concat((code ?? "").Where(c => c < 128 && char.IsLetterOrDigit(c))).ToUpperInvariant();
 
     public void SignIn(string ticket)
     {

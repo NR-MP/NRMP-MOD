@@ -62,6 +62,7 @@ internal static class GamePage
         var page = typeof(PauseOnlinePage);
         harmony.Patch(AccessTools.Method(page, "CanInvite"), new HarmonyMethod(me, nameof(CanInvite)));
         harmony.Patch(AccessTools.Method(typeof(PlanetJem.UI.PauseMap.PauseMapLcd), "UpdatePlayers"), new HarmonyMethod(me, nameof(CountRoom)), new HarmonyMethod(me, nameof(Counted)));
+        harmony.Patch(AccessTools.Method(page, "CleanCode"), new HarmonyMethod(me, nameof(CleanCode)));
         foreach (var name in new[] { "JoinFailedText", "JoinRefusedText" })
         {
             foreach (var method in AccessTools.GetDeclaredMethods(page).Where(m => m.Name == name))
@@ -706,6 +707,16 @@ internal static class GamePage
     public static float QuietUntil;
     public const float DeafSeconds = 0.75f;
     public static float DeafUntil;
+
+    // the game only takes three letters and then three digits, our codes mix them
+    private static bool CleanCode(string typed, ref string __result)
+    {
+        var code = Online.BareCode(typed);
+        if (code.Length > Protocol.RoomCodeLength)
+            code = code[..Protocol.RoomCodeLength];
+        __result = code.Length > 3 ? $"{code[..3]}-{code[3..]}" : code;
+        return false;
+    }
 
     private static bool JoinOnline(string code, ref bool __result)
     {
