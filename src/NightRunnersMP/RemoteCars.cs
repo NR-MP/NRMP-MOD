@@ -91,6 +91,7 @@ internal sealed class Remote
     public DuelState Duel;
     public RideState Ride;
     public byte RaceRival = Protocol.NoRacer;
+    public bool KnowsTies;
     public Color? CrewColour;
     public byte ChatColour;
     public BoxCollider Hitbox;

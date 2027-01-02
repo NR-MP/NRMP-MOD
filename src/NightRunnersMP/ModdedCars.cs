@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 using LiteNetLib.Utils;
 using NightRunnersMP.Shared;
@@ -45,6 +46,7 @@ internal sealed class ModdedCars
     private float _nextLook;
     private float _nextMine;
     private ulong _mineSent;
+    private bool _said;
 
     public ModdedCars(ManualLogSource log, Action<Action<NetDataWriter>> send, Action<byte, byte, byte[]> again)
     {
@@ -71,6 +73,7 @@ internal sealed class ModdedCars
     {
         _slots.Clear();
         _mineSent = 0;
+        _said = false;
         _nextMine = 0;
     }
 
@@ -270,8 +273,12 @@ internal sealed class ModdedCars
     private void Say(ModPiece[] pieces)
     {
         var key = ModPiece.Key(pieces);
-        if (key == _mineSent)
+        if (key == _mineSent && _said)
             return;
+        var plugins = Plugins();
+        if (!_said)
+            _log.LogInfo($"Mods loaded: {string.Join(", ", plugins.ConvertAll(p => $"{p.Id} ({p.Name})"))}");
+        _said = true;
         _mineSent = key;
         foreach (var p in pieces)
             _log.LogInfo($"My car has a modded {p.Part}: {(ModelType)p.Model}, chassis {p.Chassis}, number {p.Value}");
@@ -280,7 +287,16 @@ internal sealed class ModdedCars
             w.Put((byte)MsgType.CarMods);
             w.Put((byte)ModsKind.Mine);
             ModPiece.WriteAll(w, pieces);
+            PluginList.WriteAll(w, plugins);
         });
+    }
+
+    private static List<(string Id, string Name)> Plugins()
+    {
+        var found = new List<(string, string)>();
+        foreach (var plugin in IL2CPPChainloader.Instance.Plugins.Values)
+            found.Add((plugin.Metadata.GUID, plugin.Metadata.Name));
+        return found;
     }
 
     private static ModPiece[] Pieces(ModelType model, byte chassis, bool sunroof, byte front, byte engine)

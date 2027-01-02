@@ -1,6 +1,8 @@
 #if GAME_ONLINE
+using System;
 using System.Globalization;
 using BepInEx.Configuration;
+using NightRunnersMP.Shared;
 using PlanetJem.Races;
 using PlanetJem.UI.Pause;
 using UnityEngine;
@@ -19,11 +21,8 @@ internal sealed class DriftScore
     private const float SecondsPerStep = 3f;
     private const float LinkSeconds = 1.3f;
     private const float CrashKick = 3f;
-    private const float BurnoutKmh = 15f;
-    private const float BurnoutSpin = 35f;
-    private const float BurnoutPerSecond = 120f;
-    private const float DonutKmh = 45f;
-    private const float DonutPoints = 500f;
+    private const float CircleTurn = 330f;
+    private const float CircleMetres = 22f;
     private const float KickPoints = 150f;
     private const float KickGap = 1.5f;
     private const float MinShown = 100f;
@@ -35,13 +34,15 @@ internal sealed class DriftScore
     public static bool On;
 
     private static ConfigEntry<int> _best;
+    public Action<int> Banked;
     private RCC_CarControllerV3 _car;
     private float _points;
     private float _held;
     private float _angle;
     private float _idle;
-    private float _turned;
-    private float _yaw;
+    private readonly DriftPath _path = new(CircleTurn, CircleMetres);
+    private System.Numerics.Vector2 _driven;
+    private bool _circling;
     private float _kickAt;
     private bool _kicked;
     private bool _crashed;
@@ -105,42 +106,31 @@ internal sealed class DriftScore
         var forward = Vector3.ProjectOnPlane(car.transform.forward, Vector3.up);
         var going = Vector3.ProjectOnPlane(_velocity, Vector3.up);
         var kmh = going.magnitude * 3.6f;
-        var yaw = car.transform.eulerAngles.y;
-        var turn = Mathf.DeltaAngle(_yaw, yaw);
-        _yaw = yaw;
         _angle = kmh > 1f ? Vector3.Angle(forward, going) : 0f;
         var ground = RaceCarPhysics.IsOnGround(car);
         var drifting = ground && kmh >= MinKmh && _angle >= MinAngle && _angle <= SpunAngle && car.carData != null && car.carData.IsSidewaysDrifting();
-        var burning = !drifting && ground && kmh < BurnoutKmh && Spin(car) - kmh > BurnoutSpin;
-        if (drifting)
+        if (_points > 0f && !_circling)
+        {
+            // the world's origin moves
+            var velocity = new System.Numerics.Vector2(going.x, going.z);
+            _driven += velocity * step;
+            _circling = _path.Circles(step, _driven, velocity);
+        }
+        if (drifting && _circling)
+            Note("NO POINTS FOR DONUTS");
+        if (drifting && !_circling)
         {
             _held += step;
             _points += PointsPerSecond * step * Mathf.Clamp01(kmh / FullKmh) * Mathf.Clamp01(_angle / FullAngle);
             Kick(car.carData);
-            Donut(kmh, turn);
-        }
-        else if (burning)
-            _points += BurnoutPerSecond * step;
-        if (drifting || burning)
-        {
             _idle = 0f;
             return;
         }
-        _turned = 0f;
         if (_points <= 0f)
             return;
         _idle += step;
         if (_idle >= LinkSeconds)
             Bank();
-    }
-
-    private static float Spin(RCC_CarControllerV3 car)
-    {
-        var most = 0f;
-        foreach (var wheel in new[] { car.FrontLeftWheelCollider, car.FrontRightWheelCollider, car.RearLeftWheelCollider, car.RearRightWheelCollider })
-            if (wheel != null)
-                most = Mathf.Max(most, Mathf.Abs(wheel.wheelRPMToSpeed));
-        return most;
     }
 
     private void Kick(CarData data)
@@ -155,19 +145,6 @@ internal sealed class DriftScore
         _kicked = kick;
     }
 
-    private void Donut(float kmh, float turn)
-    {
-        if (kmh > DonutKmh || turn * _turned < 0f)
-            _turned = 0f;
-        else
-            _turned += turn;
-        if (Mathf.Abs(_turned) < 360f)
-            return;
-        _turned = 0f;
-        _points += DonutPoints;
-        Note("DONUT");
-    }
-
     private void Bank()
     {
         var total = Total;
@@ -177,6 +154,7 @@ internal sealed class DriftScore
         var best = total > _best.Value;
         if (best)
             _best.Value = total;
+        Banked?.Invoke(total);
         Result(best ? $"{Number(total)}  NEW BEST" : Number(total), false);
     }
 
@@ -185,7 +163,9 @@ internal sealed class DriftScore
         _points = 0f;
         _held = 0f;
         _idle = 0f;
-        _turned = 0f;
+        _driven = default;
+        _circling = false;
+        _path.Clear();
         _crashed = false;
     }
 

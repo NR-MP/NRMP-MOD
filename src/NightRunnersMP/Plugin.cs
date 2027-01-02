@@ -11,9 +11,9 @@ public class Plugin : BasePlugin
 {
     public const string Guid = "com.nightrunners.multiplayer";
     public const string Name = "Night Runners Multiplayer";
-    public const string Version = "0.3.0";
+    public const string Version = "0.3.1";
     // bepinex wants plain semver, the b doesn't parse
-    public const string SemVer = "0.3.0";
+    public const string SemVer = "0.3.1";
 
 #if GAME_ONLINE
     public static ConfigEntry<bool> NativePage;
@@ -105,6 +105,7 @@ public class Plugin : BasePlugin
         CrewScreen.Install(harmony, Log);
         CrewBattle.Install(harmony, Log);
         PhoneGamble.Install(harmony, Log);
+        RaceRank.Install(harmony, Config, Log);
         CharacterPick.Install(harmony, Log);
         Wardrobe.Install(Config, Log);
         Poses.Install(Config, Log);

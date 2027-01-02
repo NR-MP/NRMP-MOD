@@ -12,11 +12,14 @@ public sealed class ServerEntry
     public int Players;
     public int Max;
     public bool Password;
+    public bool Ranked;
     public int Protocol;
     public int Oldest;
     public string Version;
     // player minutes since the last heartbeat, only ever sent
     public int Minutes;
+    // different people, ever and in the last day
+    public (int Ever, int Today)? Joined;
 
     public bool Fits(int protocol) => protocol >= Oldest && protocol <= Protocol;
 }
@@ -28,18 +31,27 @@ public static class ServerList
     public const string Path = "/v1/servers";
     public const int MaxNameLength = 48;
 
-    public static string Heartbeat(ServerEntry server) => JsonSerializer.Serialize(new Dictionary<string, object>
+    public static string Heartbeat(ServerEntry server)
     {
-        ["port"] = server.Port,
-        ["name"] = server.Name,
-        ["players"] = server.Players,
-        ["max"] = server.Max,
-        ["password"] = server.Password,
-        ["protocol"] = server.Protocol,
-        ["oldest"] = server.Oldest,
-        ["version"] = server.Version ?? "",
-        ["minutes"] = server.Minutes,
-    });
+        var body = new Dictionary<string, object>
+        {
+            ["port"] = server.Port,
+            ["name"] = server.Name,
+            ["players"] = server.Players,
+            ["max"] = server.Max,
+            ["password"] = server.Password,
+            ["protocol"] = server.Protocol,
+            ["oldest"] = server.Oldest,
+            ["version"] = server.Version ?? "",
+            ["minutes"] = server.Minutes,
+        };
+        if (server.Joined is { } joined)
+        {
+            body["joined"] = joined.Ever;
+            body["joinedToday"] = joined.Today;
+        }
+        return JsonSerializer.Serialize(body);
+    }
 
     public static List<ServerEntry> Parse(string json)
     {
@@ -59,6 +71,7 @@ public static class ServerList
                 Players = Number(row, "players"),
                 Max = Number(row, "max"),
                 Password = row.TryGetProperty("password", out var p) && p.ValueKind == JsonValueKind.True,
+                Ranked = row.TryGetProperty("ranked", out var r) && r.ValueKind == JsonValueKind.True,
                 Protocol = Number(row, "protocol"),
                 Oldest = Number(row, "oldest"),
                 Version = SafeText.Clean(Text(row, "version"), 16),

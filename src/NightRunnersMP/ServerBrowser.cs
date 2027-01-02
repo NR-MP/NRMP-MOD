@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
@@ -17,28 +18,36 @@ internal sealed class ServerBrowser
         public bool Unlisted;
         public bool Heard;
         public bool Asked;
+        public bool Old;
         public int Ping = -1;
     }
 
     private const float RefreshSeconds = 20f;
     private const float AskSeconds = 5f;
-
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private const float OldListSeconds = 4f;
+    private const string FileName = "nrmp-servers.json";
 
     private readonly Action<string, int> _ask;
     private readonly List<Row> _rows = new();
     private Task<List<ServerEntry>> _fetch;
+    private readonly string _file;
+    private float _fetchedAt;
     private float _nextRefresh;
     private float _nextAsk;
     private float _askedAt;
     private bool _loaded;
+    private bool _triedOld;
     private Row _typed;
 
     public IReadOnlyList<Row> Rows => _rows;
 
     public string Status { get; private set; } = "";
 
-    public ServerBrowser(Action<string, int> ask) => _ask = ask;
+    public ServerBrowser(Action<string, int> ask, string folder)
+    {
+        _ask = ask;
+        _file = Path.Combine(folder, FileName);
+    }
 
     public void Refresh()
     {
@@ -54,16 +63,64 @@ internal sealed class ServerBrowser
         if (!_loaded)
             Status = "Getting the server list...";
         // off the game's thread, nothing in here may touch the game
-        _fetch = Task.Run(Fetch);
+        _fetchedAt = Time.unscaledTime;
+        _fetch = Task.Run(async () =>
+        {
+            var json = await Fetch();
+            var servers = ServerList.Parse(json);
+            if (servers.Count > 0)
+                Keep(json);
+            return servers;
+        });
     }
 
-    private static async Task<List<ServerEntry>> Fetch() =>
-        ServerList.Parse(await Http.GetStringAsync(ServerList.DefaultUrl + ServerList.Path));
+    private static async Task<string> Fetch()
+    {
+        using var answer = await Web.Send("server list", () => new HttpRequestMessage(HttpMethod.Get, ServerList.DefaultUrl + ServerList.Path));
+        answer.EnsureSuccessStatusCode();
+        return await answer.Content.ReadAsStringAsync();
+    }
+
+    private void Keep(string json)
+    {
+        try
+        {
+            File.WriteAllText(_file, json);
+        }
+        catch (Exception e)
+        {
+            Web.Log?.LogWarning($"Couldn't keep the server list: {e.Message}");
+        }
+    }
+
+    private bool FillOld()
+    {
+        try
+        {
+            var servers = File.Exists(_file) ? ServerList.Parse(File.ReadAllText(_file)) : new List<ServerEntry>();
+            if (servers.Count == 0)
+                return false;
+            Fill(servers, true);
+            Status = "The website is slow to answer, these are the servers from last time.";
+            return true;
+        }
+        catch (Exception e)
+        {
+            Web.Log?.LogWarning($"Couldn't read the kept server list: {e.Message}");
+            return false;
+        }
+    }
 
     public static async Task<bool> Listed(string host, int port)
     {
-        var servers = await Task.Run(Fetch);
+        var servers = ServerList.Parse(await Task.Run(Fetch));
         return servers.Exists(s => s.Port == port && string.Equals(s.Host, host, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static async Task<bool> Ranked(string host, int port)
+    {
+        var servers = ServerList.Parse(await Task.Run(Fetch));
+        return servers.Exists(s => s.Ranked && s.Port == port && s.Host == host);
     }
 
     public void Tick()
@@ -78,11 +135,16 @@ internal sealed class ServerBrowser
             }
             else
             {
-                Status = "Couldn't get the server list, check your connection.";
-                if (!_loaded)
+                if (!_loaded && !FillOld())
                     Fill(new List<ServerEntry>());
+                Status = _rows.Exists(r => r.Old) ? "Couldn't get the server list, these are the servers from last time." : "Couldn't get the server list, check your connection.";
             }
             _fetch = null;
+        }
+        else if (_fetch != null && !_loaded && !_triedOld && now - _fetchedAt > OldListSeconds)
+        {
+            _triedOld = true;
+            FillOld();
         }
         if (now >= _nextRefresh)
             Refresh();
@@ -134,7 +196,7 @@ internal sealed class ServerBrowser
         }
     }
 
-    private void Fill(List<ServerEntry> servers)
+    private void Fill(List<ServerEntry> servers, bool kept = false)
     {
         var old = new List<Row>(_rows);
         _rows.Clear();
@@ -143,7 +205,7 @@ internal sealed class ServerBrowser
         {
             var mine = server.Host == NetBehaviour.Host && server.Port == NetBehaviour.Port;
             saved |= mine;
-            _rows.Add(new Row { Server = server, Saved = mine });
+            _rows.Add(new Row { Server = server, Saved = mine, Old = kept });
         }
         if (!saved && !NetBehaviour.LocalHost)
             _rows.Insert(0, Unlisted(NetBehaviour.Host, NetBehaviour.Port, "Saved server", true));

@@ -31,6 +31,7 @@ internal static partial class OnlineScreen
         public Func<bool> IsWelcomed;
         public Func<string> Status;
         public Func<bool> RulesAsked;
+        public Func<bool> Outdated;
         public Action AgreeRules;
         public Func<List<(string Name, int Ping)>> Players;
         public Func<int, string> TeleportTo;
@@ -315,6 +316,7 @@ internal static partial class OnlineScreen
         if (_native)
         {
             _log.LogInfo("Online page: exit");
+            CloseWarn();
             _races = false;
             _native = false;
             _page = null;
@@ -359,6 +361,12 @@ internal static partial class OnlineScreen
             if (Time.unscaledTime >= GamePage.DeafUntil && Time.unscaledTime < GamePage.QuietUntil && GameInput.Pressed(InputActionId.NavConfirm))
                 GamePage.QuietUntil = 0f;
             ModSession.ForPage = true;
+            if (Hooks.Rooms.GuestReason.Length > 0 && _warn == null && Time.unscaledTime >= GamePage.QuietUntil)
+            {
+                var text = Hooks.Rooms.GuestReason;
+                Hooks.Rooms.GuestReason = "";
+                _warn = UIHints.OpenWarn(text, true, false, Pack(Hint("OK", InputActionId.NavConfirm, CloseWarn)));
+            }
             return RacesTick(__instance);
         }
         try
@@ -471,7 +479,7 @@ internal static partial class OnlineScreen
                 Hooks.Browser.Tick();
                 foreach (var row in Hooks.Browser.Rows)
                     rows.Add((row.Server.Password ? $"{row.Server.Name} (locked)" : row.Server.Name,
-                        NetBehaviour.CanJoin(row.Server) ? $"{row.Server.Players}/{row.Server.Max}" : "other version"));
+                        !NetBehaviour.CanJoin(row.Server) ? "other version" : row.Old && !row.Heard ? "last known" : $"{row.Server.Players}/{row.Server.Max}"));
                 break;
             case View.Rooms:
                 Hooks.Rooms.RefreshList(Time.unscaledTime);
@@ -511,7 +519,9 @@ internal static partial class OnlineScreen
                 case View.Waiting:
                     if (Hooks.RulesAsked())
                         Add(hints, "Agree", InputActionId.NavConfirm, Hooks.AgreeRules);
-                    if (!Account.SignedIn && !Account.Linking)
+                    if (Hooks.Outdated())
+                        Add(hints, "Get update", InputActionId.NavConfirm, () => Account.OpenBrowser("https://" + UpdateCheck.Page));
+                    else if (!Account.SignedIn && !Account.Linking)
                         Add(hints, "Sign in", InputActionId.NavActionX, () => Account.Link(Note));
                     Add(hints, "Cancel", InputActionId.NavActionW, Hooks.GoOffline);
                     break;

@@ -23,7 +23,7 @@ internal static class Driver
 
     private sealed class Arm
     {
-        public Transform Upper, Fore, Palm;
+        public Transform Shoulder, Upper, Fore, Palm;
         public Quaternion UpperRest, ForeRest, PalmRest;
         public float Side;
         public Transform[] Hand;
@@ -45,8 +45,8 @@ internal static class Driver
         public GameObject Holder;
         public Transform Model;
         public AvatarModelId Id;
-        public Transform Head, Crown;
-        public Vector3 CrownAt;
+        public Transform Head;
+        public Vector3 Top, TopAt;
         public Arm[] Arms;
         public Transform Wheel;
         public Vector3 WheelAxis;
@@ -69,26 +69,33 @@ internal static class Driver
     // metres and degrees, set by hand against the game's own driver shape
     private static readonly Dictionary<string, float> Tune = new()
     {
-        ["recline"] = 14f,
-        ["headDown"] = -0.04f,
-        ["headForward"] = 0.07f,
-        ["thigh"] = 6f,
+        ["scale"] = 0.82f,
+        ["recline"] = 30f,
+        ["nod"] = 0.85f,
+        // hair and caps above head_end
+        ["hat"] = 0.17f,
+        ["headUp"] = 0.04f,
+        ["headForward"] = 0.075f,
+        ["overWheel"] = 0.27f,
+        ["behindWheel"] = 0.625f,
+        ["thigh"] = 30f,
         ["splay"] = 7f,
-        ["shin"] = 42f,
+        ["shin"] = 24f,
         ["foot"] = 35f,
         ["grip"] = 62f,
-        ["reach"] = 0.045f,
+        ["reach"] = 0.037f,
         ["turn"] = 60f,
         ["elbowOut"] = 0.5f,
         ["rim"] = 0.93f,
         ["tube"] = 0.015f,
-        ["palm"] = 0.02f,
-        ["bend"] = 0.9f,
-        ["lean"] = 0.15f,
+        ["palm"] = 0.016f,
+        ["bend"] = 0.95f,
+        ["shoulder"] = 25f,
+        ["lean"] = 0.06f,
         ["curl"] = 68f,
         ["thumb"] = 35f,
         ["lap"] = 0.7f,
-        ["lapUp"] = 0.1f,
+        ["lapUp"] = 0.08f,
     };
     private static float _tuned;
     private static Vector3? _view;
@@ -203,6 +210,7 @@ internal static class Driver
         var model = seat.Model = UnityEngine.Object.Instantiate(prefab, holder.transform, false).transform;
         model.localPosition = Vector3.zero;
         model.localRotation = Quaternion.identity;
+        model.localScale *= Tune["scale"];
 
         foreach (var collider in model.GetComponentsInChildren<Collider>(true))
             UnityEngine.Object.DestroyImmediate(collider);
@@ -249,19 +257,33 @@ internal static class Driver
             max = at + new Vector3(0.25f, 0f, 1f);
         }
         FindWheel(seat);
-        // the shape sits a little off the wheel in some cars
-        var middle = seat.Wheel != null ? body.InverseTransformPoint(seat.Wheel.TransformPoint(seat.WheelCentre)).x : (min.x + max.x) / 2f;
+        float middle = (min.x + max.x) / 2f, high = max.y, back = min.z;
+        if (seat.Wheel != null)
+        {
+            var rim = body.InverseTransformPoint(seat.Wheel.TransformPoint(seat.WheelCentre));
+            float wheelHigh = rim.y + Tune["overWheel"], wheelBack = rim.z - Tune["behindWheel"];
+            // the 360 and the unfinished K6 have no shape in the seat
+            if (Mathf.Abs(rim.x - middle) > 0.15f || Mathf.Abs(wheelHigh - high) > 0.15f || Mathf.Abs(wheelBack - back) > 0.15f)
+            {
+                high = wheelHigh;
+                back = wheelBack;
+            }
+            middle = rim.x;
+        }
         if (passenger)
         {
             middle = -middle;
             seat.Wheel = null;
         }
-        seat.CrownAt = new Vector3(middle, max.y - Tune["headDown"], min.z + Tune["headForward"]);
-        seat.HandsFallback = new Vector3(middle, max.y - 0.3f, min.z + 0.67f);
+        seat.TopAt = new Vector3(middle, high + Tune["headUp"], back + Tune["headForward"]);
+        seat.HandsFallback = new Vector3(middle, high - 0.3f, back + 0.67f);
 
         Vector3 right = body.right, up = body.up, forward = body.forward;
+        seat.Head = bones["head"];
+        seat.Top = seat.Head.InverseTransformPoint(bones["head_end"].position + up * (Tune["hat"] * Tune["scale"]));
         var hips = bones["spine"];
         hips.rotation = Quaternion.AngleAxis(-Tune["recline"], right) * hips.rotation;
+        seat.Head.rotation = Quaternion.AngleAxis(Tune["recline"] * Tune["nod"], right) * seat.Head.rotation;
         foreach (var (side, sign) in new[] { ("L", -1f), ("R", 1f) })
         {
             Aim(bones["thigh." + side], bones["shin." + side], Quaternion.AngleAxis(sign * Tune["splay"], up) * Quaternion.AngleAxis(-Tune["thigh"], right) * forward);
@@ -269,11 +291,10 @@ internal static class Driver
             Aim(bones["foot." + side], bones["foot." + side + "_end"], Quaternion.AngleAxis(-Tune["foot"], right) * forward);
         }
         seat.Laps = new[] { bones["thigh.L"], bones["shin.L"], bones["thigh.R"], bones["shin.R"] };
-        seat.Head = bones["head"];
-        seat.Crown = bones["head_end"];
 
         seat.Arms = new[] { ("L", -1f), ("R", 1f) }.Select(a => new Arm
         {
+            Shoulder = bones["shoulder." + a.Item1],
             Upper = bones["upper_arm." + a.Item1],
             Fore = bones["forearm." + a.Item1],
             Palm = bones["palm.01." + a.Item1],
@@ -375,7 +396,7 @@ internal static class Driver
             if (!show)
                 continue;
             // something on the character moves it once it wakes up, so it is put back every frame
-            seat.Model.position += seat.Controller.transform.TransformPoint(seat.CrownAt + new Vector3(0f, 0f, seat.Lean)) - seat.Crown.position;
+            seat.Model.position += seat.Controller.transform.TransformPoint(seat.TopAt + new Vector3(0f, 0f, seat.Lean)) - seat.Head.TransformPoint(seat.Top);
             try
             {
                 Hands(seat);
@@ -394,7 +415,7 @@ internal static class Driver
         Vector3 right = body.right, up = body.up;
         var wheel = seat.Wheel;
         Vector3 centre = default, axis = default, top = default, across = default;
-        float angle = 0f, lean = 0f;
+        var angle = 0f;
         if (wheel != null)
         {
             centre = wheel.TransformPoint(seat.WheelCentre);
@@ -405,6 +426,8 @@ internal static class Driver
                 across = -across;
             if (wheel == seat.Controller.SteeringWheel)
                 angle = Mathf.Clamp(seat.Controller.steeringWheelValue, -Tune["turn"], Tune["turn"]);
+            if (!seat.Leaned)
+                Lean(seat, centre, top, across);
         }
         foreach (var arm in seat.Arms)
         {
@@ -418,9 +441,7 @@ internal static class Driver
             Vector3 grip, outward = default;
             if (wheel != null)
             {
-                var hold = Tune["grip"] * Mathf.Deg2Rad;
-                var rest = (top * Mathf.Cos(hold) + across * (arm.Side * Mathf.Sin(hold))) * seat.WheelRadius;
-                rest = Quaternion.AngleAxis(angle, axis) * rest;
+                var rest = Quaternion.AngleAxis(angle, axis) * Grip(seat, arm, top, across);
                 grip = centre + rest;
                 outward = rest.normalized;
             }
@@ -435,8 +456,6 @@ internal static class Driver
             var wrist = grip + (shoulder - grip).normalized * Tune["reach"] + outward * Tune["palm"];
             float upper = (arm.Fore.position - shoulder).magnitude, fore = (arm.Palm.position - arm.Fore.position).magnitude;
             var to = wrist - shoulder;
-            if (wheel != null && !seat.Leaned)
-                lean = Mathf.Max(lean, to.magnitude - (upper + fore) * Tune["bend"]);
             var reach = Mathf.Clamp(to.magnitude, Mathf.Abs(upper - fore) + 0.01f, upper + fore - 0.005f);
             var along = to.normalized;
             var near = (upper * upper - fore * fore + reach * reach) / (2f * reach);
@@ -448,11 +467,29 @@ internal static class Driver
             if (wheel != null && arm.Hand.Length > 0)
                 Close(arm, grip + outward * Tune["palm"], -outward);
         }
-        if (wheel != null && !seat.Leaned)
+    }
+
+    private static Vector3 Grip(Seat seat, Arm arm, Vector3 top, Vector3 across)
+    {
+        var hold = Tune["grip"] * Mathf.Deg2Rad;
+        return (top * Mathf.Cos(hold) + across * (arm.Side * Mathf.Sin(hold))) * seat.WheelRadius;
+    }
+
+    private static void Lean(Seat seat, Vector3 centre, Vector3 top, Vector3 across)
+    {
+        seat.Leaned = true;
+        var body = seat.Controller.transform;
+        foreach (var arm in seat.Arms)
         {
-            seat.Leaned = true;
-            seat.Lean = Mathf.Clamp(lean, 0f, Tune["lean"]);
+            var rest = Grip(seat, arm, top, across);
+            var wrist = centre + rest + rest.normalized * Tune["palm"];
+            var length = (arm.Fore.position - arm.Upper.position).magnitude + (arm.Palm.position - arm.Fore.position).magnitude;
+            float Short() => (wrist - arm.Upper.position).magnitude - Tune["reach"] - length * Tune["bend"];
+            for (var turned = 0f; turned < Tune["shoulder"] && Short() > 0f; turned += 5f)
+                arm.Shoulder.rotation = Quaternion.AngleAxis(-arm.Side * 5f, body.up) * arm.Shoulder.rotation;
+            seat.Lean = Mathf.Max(seat.Lean, Mathf.Clamp(Short(), 0f, Tune["lean"]));
         }
+        seat.Model.position += body.forward * seat.Lean;
     }
 
     private static void Close(Arm arm, Vector3 ahead, Vector3 inward)

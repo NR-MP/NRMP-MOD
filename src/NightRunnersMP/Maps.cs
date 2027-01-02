@@ -59,6 +59,8 @@ internal sealed class Maps
     private const float LeaveSeconds = 1.5f;
     private const float StreamTimeout = 30f;
     private const float StreamWait = 35f;
+    private const float StuckTimeout = 120f;
+    private const float DropTimeout = 30f;
     private const float ProbeDelay = 1f;
     private const float JumpMeters = 20f;
     private const float PortWait = 15f;
@@ -95,6 +97,9 @@ internal sealed class Maps
     private Stage _stage;
     private CustomMap _target;
     private int _next;
+    private (Stage Stage, int Next) _waiting;
+    private float _stuckAt;
+    private float _dropUntil;
     private AssetBundleCreateRequest _opening;
     private float _openedAt;
     private AsyncOperation _load;
@@ -297,7 +302,10 @@ internal sealed class Maps
             Probe();
         }
         if (_stage == Stage.Idle)
+        {
+            _waiting = default;
             return;
+        }
         var returning = _stage >= Stage.Returning;
         try
         {
@@ -314,6 +322,8 @@ internal sealed class Maps
                 case Stage.Streaming: Streaming(); break;
                 case Stage.Closing: Closing(); break;
             }
+            if (Stuck())
+                Fail($"{_target.Name} took too long to load");
         }
         catch (Exception e)
         {
@@ -323,6 +333,16 @@ internal sealed class Maps
             else
                 Fail($"{_target?.Name} failed to load: {e.Message}");
         }
+    }
+
+    private bool Stuck()
+    {
+        if (_waiting != (_stage, _next))
+        {
+            _waiting = (_stage, _next);
+            _stuckAt = Time.unscaledTime + StuckTimeout;
+        }
+        return _stage is Stage.Unloading or Stage.Bundles or Stage.Scenes && Time.unscaledTime >= _stuckAt;
     }
 
     private void Leaving()
@@ -359,6 +379,14 @@ internal sealed class Maps
         {
             _returnAbsolute = _car.transform.position + Origin;
             _returnRotation = _car.transform.rotation;
+#if GAME_ONLINE
+            if (MapGarages.WayOut(_car.transform.position, out var outside, out var facing))
+            {
+                _returnAbsolute = outside + Origin;
+                _returnRotation = facing;
+                Step("0 inside a garage, the way back ends in front of it");
+            }
+#endif
         }
         if (!_loading.Begin(_car.gameObject))
         {
@@ -601,15 +629,17 @@ internal sealed class Maps
         if (was != null)
             Changed?.Invoke();
         DropScenes();
+        _dropUntil = Time.unscaledTime + DropTimeout;
         _stage = Stage.Dropping;
     }
 
     private void Dropping()
     {
-        if (Pending())
+        var pending = Pending();
+        if (pending && Time.unscaledTime < _dropUntil)
             return;
         FloatingOriginManager.Instance?.CacheShiftHandlers();
-        Step("R3 map scenes unloaded");
+        Step(pending ? "R3 map scenes took too long to unload, going anyway" : "R3 map scenes unloaded");
         var position = _returnAbsolute - Origin;
         var rotation = _returnRotation;
         _there = _then != null && _then.Pose(out position, out rotation);
@@ -794,6 +824,7 @@ internal sealed class Maps
             body.rotation = rotation;
             body.velocity = Vector3.zero;
             body.angularVelocity = Vector3.zero;
+            _loading.Hold(body);
         }
         Physics.SyncTransforms();
     }

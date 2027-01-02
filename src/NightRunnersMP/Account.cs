@@ -18,8 +18,8 @@ internal static class Account
     private const string FileName = "nrmp-account.bin";
     private const string DeviceLabel = "Night Runners";
     private const int DefaultPollSeconds = 2;
+    private const float FailedPollSeconds = 5f;
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
     private static string _file;
     private static string _token;
     private static string _secret;
@@ -51,6 +51,8 @@ internal static class Account
     // why the last sign-in stopped, for the sign-in screen
     public static string Problem { get; private set; } = "";
 
+    public static string TicketProblem { get; private set; } = "";
+
     public static void Load(string folder, ManualLogSource log)
     {
         _file = Path.Combine(folder, FileName);
@@ -74,7 +76,7 @@ internal static class Account
         _polling = null;
         _starting = Task.Run(async () =>
         {
-            using var answer = await Http.PostAsync(ServerList.DefaultUrl + "/v1/link", Json(new { device = DeviceLabel }));
+            using var answer = await Web.Send("sign-in code", () => Ask(HttpMethod.Post, "/v1/link", null, new { device = DeviceLabel }));
             answer.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await answer.Content.ReadAsStringAsync());
             var root = doc.RootElement;
@@ -101,9 +103,7 @@ internal static class Account
         _checked = true;
         _checking = Task.Run(async () =>
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, ServerList.DefaultUrl + "/v1/me");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var answer = await Http.SendAsync(request);
+            using var answer = await Web.Send("sign-in check", () => Ask(HttpMethod.Get, "/v1/me", token));
             if (!answer.IsSuccessStatusCode)
                 return (token, answer.StatusCode, 0);
             using var doc = JsonDocument.Parse(await answer.Content.ReadAsStringAsync());
@@ -131,6 +131,7 @@ internal static class Account
         var token = _token;
         _token = null;
         _secret = null;
+        TicketProblem = "";
         try
         {
             File.Delete(_file);
@@ -146,9 +147,7 @@ internal static class Account
         say("Signed out. It counts from your next join");
         Task.Run(async () =>
         {
-            using var request = new HttpRequestMessage(HttpMethod.Delete, ServerList.DefaultUrl + "/v1/link");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var answer = await Http.SendAsync(request);
+            using var answer = await Web.Send("sign-out", () => Ask(HttpMethod.Delete, "/v1/link", token));
         });
     }
 
@@ -173,8 +172,9 @@ internal static class Account
             _starting = null;
             if (!starting.IsCompletedSuccessfully)
             {
-                Problem = "Couldn't reach the website, try again in a bit";
-                say("Couldn't reach the website for a sign-in code, try /link again in a bit");
+                var full = starting.Exception?.GetBaseException() is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests };
+                Problem = full ? "Too many sign-ins waiting from your address, try again in a few minutes" : "Couldn't reach the website, try again in a bit";
+                say(full ? Problem : "Couldn't reach the website for a sign-in code, try /link again in a bit");
                 return false;
             }
             var link = starting.Result;
@@ -220,6 +220,7 @@ internal static class Account
             {
                 _secret = null;
                 _token = polling.Result.Token;
+                TicketProblem = "";
                 try
                 {
                     File.WriteAllBytes(_file, Protect(Encoding.UTF8.GetBytes(_token)));
@@ -234,7 +235,7 @@ internal static class Account
                     say("Signed in with your NRMP account");
                     return true;
                 }
-                say("Signed in with Steam. Pick the name others see with /name <name>. Making the account means agreeing to the NRMP rules on the website");
+                say("Signed in. Pick the name others see with /name <name>. Making the account means agreeing to the NRMP rules on the website");
                 return false;
             }
             if (polling.IsCompletedSuccessfully && polling.Result.Status == HttpStatusCode.Gone)
@@ -244,6 +245,7 @@ internal static class Account
                 say("The sign-in code ran out or was refused, /link gets a new one");
                 return false;
             }
+            _nextPoll = Math.Max(_nextPoll, now + (polling.IsCompletedSuccessfully && polling.Result.Status == HttpStatusCode.Accepted ? 0f : FailedPollSeconds));
         }
         if (now >= _expiresAt)
         {
@@ -258,7 +260,8 @@ internal static class Account
         var secret = _secret;
         _polling = Task.Run(async () =>
         {
-            using var answer = await Http.PostAsync(ServerList.DefaultUrl + "/v1/link/poll", Json(new { secret }));
+            // the token only comes once
+            using var answer = await Web.Send("sign-in approval", () => Ask(HttpMethod.Post, "/v1/link/poll", null, new { secret }), false);
             if (answer.StatusCode != HttpStatusCode.OK)
                 return (answer.StatusCode, (string)null, 0);
             using var doc = JsonDocument.Parse(await answer.Content.ReadAsStringAsync());
@@ -273,26 +276,35 @@ internal static class Account
         var token = _token;
         if (token == null || ServerList.DefaultUrl.Length == 0)
             return Task.FromResult("");
+        TicketProblem = "";
         return Task.Run(async () =>
         {
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, ServerList.DefaultUrl + "/v1/tickets") { Content = Json(new { host, port }) };
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                using var answer = await Http.SendAsync(request);
+                using var answer = await Web.Send("join ticket", () => Ask(HttpMethod.Post, "/v1/tickets", token, new { host, port }));
                 if (answer.StatusCode == HttpStatusCode.Unauthorized)
                     _token = null;
                 // this game has no account yet
                 if (answer.StatusCode == HttpStatusCode.Conflict)
                     _signup = 1;
                 if (!answer.IsSuccessStatusCode)
+                {
+                    TicketProblem = answer.StatusCode switch
+                    {
+                        HttpStatusCode.Unauthorized => "Your sign-in doesn't work anymore, /link signs you in again",
+                        HttpStatusCode.Conflict => "Your account has no name yet, pick one with /name <name>",
+                        HttpStatusCode.Forbidden => "The website didn't let your account in",
+                        _ => $"The website couldn't sign you in (error {(int)answer.StatusCode}), leave and join again to retry",
+                    };
                     return "";
+                }
                 using var doc = JsonDocument.Parse(await answer.Content.ReadAsStringAsync());
                 var ticket = doc.RootElement.GetProperty("ticket").GetString() ?? "";
                 return ticket.Length <= Protocol.MaxTicketLength ? ticket : "";
             }
             catch (Exception)
             {
+                TicketProblem = "Couldn't reach the website to sign you in, leave and join again to retry";
                 return "";
             }
         });
@@ -315,9 +327,7 @@ internal static class Account
         var terms = _signup;
         _naming = Task.Run(async () =>
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, ServerList.DefaultUrl + "/v1/me") { Content = Json(new { name, flag = "", terms }) };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var answer = await Http.SendAsync(request);
+            using var answer = await Web.Send("account name", () => Ask(HttpMethod.Post, "/v1/me", token, new { name, flag = "", terms }), false);
             if (answer.IsSuccessStatusCode)
                 return (HttpStatusCode.OK, "");
             using var doc = JsonDocument.Parse(await answer.Content.ReadAsStringAsync());
@@ -337,14 +347,20 @@ internal static class Account
             return;
         _prestige = Task.Run(async () =>
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, ServerList.DefaultUrl + "/v1/me/prestige");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var answer = await Http.SendAsync(request);
+            using var answer = await Web.Send("prestige", () => Ask(HttpMethod.Post, "/v1/me/prestige", token), false);
             return (answer.StatusCode, "");
         });
     }
 
-    private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+    private static HttpRequestMessage Ask(HttpMethod method, string path, string token, object body = null)
+    {
+        var request = new HttpRequestMessage(method, ServerList.DefaultUrl + path);
+        if (token != null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body != null)
+            request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        return request;
+    }
 
     // tied to this windows user, the file is no use copied to another pc
     private static byte[] Protect(byte[] plain) => Crypt(plain, true);

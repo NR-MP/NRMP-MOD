@@ -19,7 +19,7 @@ namespace NightRunnersMP;
 // offline the game's page runs untouched
 internal static class BoardScreen
 {
-    private enum Tab { Rank, Wins, Streak, Earnings, Routes, Trials }
+    private enum Tab { Rank, Wins, Streak, Earnings, Routes, Trials, Drift }
 
     private sealed class Row
     {
@@ -46,11 +46,13 @@ internal static class BoardScreen
         meetspot_challenge.MeetspotChallenge_saveID.SHINSUNA_TIME_TRIAL, meetspot_challenge.MeetspotChallenge_saveID.ARIAKE_TIME_TRIAL,
     };
 
+    private static readonly string[] DriftLists = { "HARUNA, THIS ROOM", "HARUNA, ALL TIME", "EBISU, THIS ROOM", "EBISU, ALL TIME" };
+
     private static ManualLogSource _log;
     private static PauseUnlocksPage _page;
     private static PageTable _table;
     private static Tab _tab;
-    private static readonly int[] Picked = new int[2];
+    private static readonly int[] Picked = new int[3];
     private static int _focus;
     private static string _shownKey;
     private static NavRepeat _sideways;
@@ -86,7 +88,7 @@ internal static class BoardScreen
             return "leaderboards page closed";
         if (what.StartsWith("side:") && Lists > 0)
         {
-            Picked[_tab == Tab.Routes ? 0 : 1] = (Pick + int.Parse(what.Substring(5)) + Lists) % Lists;
+            Picked[Kind] = (Pick + int.Parse(what.Substring(5)) + Lists) % Lists;
             _shownKey = null;
             return "moved";
         }
@@ -176,7 +178,7 @@ internal static class BoardScreen
                 var side = PauseNavInput.Horizontal(ref _sideways);
                 if (side != 0)
                 {
-                    Picked[_tab == Tab.Routes ? 0 : 1] = (Pick + side + Lists) % Lists;
+                    Picked[Kind] = (Pick + side + Lists) % Lists;
                     _focus = 0;
                     _shownKey = null;
                     Ask();
@@ -202,20 +204,24 @@ internal static class BoardScreen
         return false;
     }
 
-    private static int Lists => _tab == Tab.Routes ? Races.Length : _tab == Tab.Trials ? Trials.Length : 0;
+    private static int Lists => _tab switch { Tab.Routes => Races.Length, Tab.Trials => Trials.Length, Tab.Drift => DriftLists.Length, _ => 0 };
 
-    private static int Pick => Picked[_tab == Tab.Routes ? 0 : 1];
+    private static int Kind => _tab switch { Tab.Routes => 0, Tab.Trials => 1, _ => 2 };
+
+    private static int Pick => Picked[Kind];
 
     private static int Route => _tab == Tab.Routes ? (int)Races[Pick] : (int)Trials[Pick];
 
     // boards are asked for when looked at and again when they got old
     private static void Ask()
     {
-        var key = Lists > 0 ? Route : -1 - (int)_tab;
+        var key = _tab == Tab.Drift ? -100 - Pick : Lists > 0 ? Route : -1 - (int)_tab;
         if (Asked.TryGetValue(key, out var at) && Time.unscaledTime - at < AskGapSeconds)
             return;
         Asked[key] = Time.unscaledTime;
-        if (Lists > 0)
+        if (_tab == Tab.Drift)
+            Rooms.WantDrifts((DriftBoard)Pick);
+        else if (Lists > 0)
             Rooms.SendTrial(Route, 0);
         else if (_tab == Tab.Rank)
             Rooms.WantBoard();
@@ -223,9 +229,15 @@ internal static class BoardScreen
             Rooms.WantStats((StatBoard)(_tab - Tab.Wins));
     }
 
-    private static List<Tab> Tabs() => Rooms.Stats.Count > 0
-        ? new List<Tab> { Tab.Rank, Tab.Wins, Tab.Streak, Tab.Earnings, Tab.Routes, Tab.Trials }
-        : new List<Tab> { Tab.Rank, Tab.Routes, Tab.Trials };
+    private static List<Tab> Tabs()
+    {
+        var tabs = Rooms.Stats.Count > 0
+            ? new List<Tab> { Tab.Rank, Tab.Wins, Tab.Streak, Tab.Earnings, Tab.Routes, Tab.Trials }
+            : new List<Tab> { Tab.Rank, Tab.Routes, Tab.Trials };
+        if (Rooms.Drifts.Count > 0)
+            tabs.Add(Tab.Drift);
+        return tabs;
+    }
 
     private static string Name(Tab tab) => tab switch
     {
@@ -234,6 +246,7 @@ internal static class BoardScreen
         Tab.Earnings => "Earnings",
         Tab.Routes => "Routes",
         Tab.Trials => "Time trials",
+        Tab.Drift => "Drift",
         _ => "Rank",
     };
 
@@ -243,12 +256,13 @@ internal static class BoardScreen
         Tab.Wins => ("PLAYER", null, null, "WINS / RACES"),
         Tab.Streak => ("PLAYER", null, null, "WINS IN A ROW"),
         Tab.Earnings => ("PLAYER", null, null, "WON"),
+        Tab.Drift => ("PLAYER", null, null, "BEST DRIFT"),
         _ => ("PLAYER", null, null, "TIME"),
     };
 
     public static string Words(string name) => name.Replace("MH_", "").Replace("_TIME_TRIAL", "").Replace('_', ' ').Aggregate("", (text, c) => text.Length > 0 && char.IsUpper(c) && char.IsLower(text[^1]) ? text + " " + c : text + c).ToUpperInvariant();
 
-    private static string RouteName(int at) => _tab == Tab.Routes ? Words(Races[at].ToString()) : PlanetJem.Localization.Locale.GetChallengeSpotName(Trials[at], false).ToUpperInvariant();
+    private static string RouteName(int at) => _tab == Tab.Drift ? DriftLists[at] : _tab == Tab.Routes ? Words(Races[at].ToString()) : PlanetJem.Localization.Locale.GetChallengeSpotName(Trials[at], false).ToUpperInvariant();
 
     private static string Number(int value) => value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
 
@@ -259,6 +273,14 @@ internal static class BoardScreen
         var rows = new List<Row>();
         var rooms = Rooms;
         var me = rooms.Me?.Id;
+        if (_tab == Tab.Drift)
+        {
+            if (!rooms.Drifts.TryGetValue((DriftBoard)Pick, out var drifts))
+                return Note(rows, "LOADING");
+            foreach (var entry in drifts)
+                rows.Add(new Row { Rank = entry.Rank.ToString(), Name = Clean(entry.Name), Value = Number(entry.Value), Mine = entry.Account == me });
+            return rows.Count == 0 ? Note(rows, "NO DRIFTS YET", "TURN ON NRMP: DRIFT SCORE IN THE SETTINGS") : rows;
+        }
         if (Lists > 0)
         {
             if (!rooms.TrialBoards.TryGetValue(Route, out var board))

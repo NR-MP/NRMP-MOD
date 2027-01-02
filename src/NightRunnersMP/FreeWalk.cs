@@ -52,6 +52,7 @@ internal sealed class FreeWalk
     private bool _fromGarage;
     private float _nextLook;
     private RCC_CarControllerV3 _car;
+    private bool _onFoot;
     private Il2CppSystem.IDisposable _hint;
     private Hint _shown;
     private float _nextSend;
@@ -82,7 +83,8 @@ internal sealed class FreeWalk
         public Walker() => Smoother = new GameSmoother(Track.Interpolator, spins: false);
     }
 
-    public bool Out => _car != null;
+    // the game throws the car away on the way into a garage
+    public bool Out => _onFoot;
 
     public Vector3 Feet => _walker.transform.position;
 
@@ -140,7 +142,7 @@ internal sealed class FreeWalk
             var road = god.scene_currentType == GodConstant.Scene_currentType.FREEROAM;
             if (Out)
             {
-                if (!road || car == null || car.Pointer != _car.Pointer || busy)
+                if (!road || car == null || _car == null || car.Pointer != _car.Pointer || busy)
                     GetIn(road ? "the car or the game moved on" : "left the road", road);
                 else
                     Walk(god);
@@ -225,6 +227,7 @@ internal sealed class FreeWalk
         _anchor.transform.SetPositionAndRotation(spot, Quaternion.Euler(0f, turn.eulerAngles.y, 0f));
 
         _car = car;
+        _onFoot = true;
         car.SetCanControl(false);
         car.carLocal?.SetDriverVisible(false);
         var walker = _walker.gameObject;
@@ -279,10 +282,11 @@ internal sealed class FreeWalk
     }
 
     // a PA gate, a garage door and a gas station take the same key
-    public static bool AtEntrance(RCC_CarControllerV3 car)
+    public static bool AtEntrance(RCC_CarControllerV3 car) => AtEntrance(car.transform.position);
+
+    public static bool AtEntrance(Vector3 at)
     {
         var entrances = changeScene.enabledEntrances_;
-        var at = car.transform.position;
         for (var i = 0; entrances != null && i < entrances.Count; i++)
             if (entrances[i] != null && entrances[i].Contains(at))
                 return true;
@@ -310,6 +314,7 @@ internal sealed class FreeWalk
         finally
         {
             _car = null;
+            _onFoot = false;
         }
         Send(false, default, 0f, default, default);
         _log.LogInfo($"Free walk: back in the car ({why})");

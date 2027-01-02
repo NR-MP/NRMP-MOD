@@ -25,6 +25,7 @@ public static class Protocol
     public const int ChatHistory = 100;
     public const int HistoryShown = 8;
     public const int MaxTicketLength = 512;
+    public const int MaxVersionLength = 16;
     public const byte NoSlot = 255;
     public const int MaxWager = 100000000;
     public const int MaxRaceCounters = 3;
@@ -159,7 +160,7 @@ public enum MsgType : byte
     SignIn = 96,
     // the game's own packets between 3.4.6 players, passed on unread
     GamePacket = 97,
-    // a race those packets ran. stage, rival slot, route, bet, winner slot, my time
+    // a race those packets ran. stage, rival slot, route, bet, winner slot, my time, at the start 1 = unranked (0.3.1 on)
     GameRace = 98,
     // the races going on in my room, with the bets on them
     LiveRaces = 110,
@@ -184,6 +185,14 @@ public enum MsgType : byte
     Stats = 156,
     // game to server: [ModsKind] then Mine: [count]{ModPiece}, Seen: [slot][key][have it all]. server to game: [slot][count]{ModPiece}
     CarMods = 160,
+    // both ways: [RankKind] and its data
+    RaceRank = 161,
+    // server to game: [number][count]{name}. game to server: [number][time][count]{value}
+    CarDetails = 162,
+    // game to server, ranked servers only
+    PcCode = 163,
+    // game to server: [DriftBoard][score, 0 = only asking]. server to game: [DriftBoard][count]{StatEntry}
+    Drift = 164,
 }
 
 public enum GameRaceStage : byte
@@ -302,6 +311,8 @@ public struct ConnectRequest
     public ulong Queue;
     // from the website, says which account this is. empty = guest
     public string Ticket;
+    // empty = before 0.3.1
+    public string Mod;
 
     private const byte BrowseBit = 1;
     private const byte NativeBit = 2;
@@ -319,6 +330,7 @@ public struct ConnectRequest
         w.Put(Room ?? "");
         w.Put(Queue);
         w.Put(Ticket ?? "");
+        w.Put(Mod ?? "");
     }
 
     public static bool TryRead(NetDataReader r, out ConnectRequest request)
@@ -336,7 +348,8 @@ public struct ConnectRequest
         if (!Wire.TryText(r, Protocol.MaxFlagLength, out request.Flag)) return false;
         if (!r.TryGetUShort(out request.Terms)) return false;
         if (!Wire.TryText(r, Protocol.RoomCodeLength, out request.Room)) return false;
-        return r.TryGetULong(out request.Queue) && Wire.TryText(r, Protocol.MaxTicketLength, out request.Ticket);
+        if (!r.TryGetULong(out request.Queue) || !Wire.TryText(r, Protocol.MaxTicketLength, out request.Ticket)) return false;
+        return r.AvailableBytes == 0 || Wire.TryText(r, Protocol.MaxVersionLength, out request.Mod);
     }
 }
 
