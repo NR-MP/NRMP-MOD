@@ -96,7 +96,7 @@ public struct SpawnCar
         if (length < 5 || offset < 0 || offset + length > data.Length || data[offset] != Type)
             return false;
         var name = data[offset + 2];
-        var build = offset + 3 + name + 2;
+        var build = offset + BuildAt(data, offset);
         if (length < 5 + name + EngineAt + 1 || BitConverter.ToUInt16(data, build - 2) != length - 5 - name)
             return false;
         car.Name = Encoding.UTF8.GetString(data, offset + 3, name);
@@ -105,6 +105,8 @@ public struct SpawnCar
         car.Engine = data[build + EngineAt];
         return true;
     }
+
+    public static int BuildAt(byte[] data, int offset) => 5 + data[offset + 2];
 
     public bool Original => OriginalCars.Model(Name) is var model && OriginalCars.Has(ModPart.Car, model, Chassis, 0) && OriginalCars.Has(ModPart.Front, model, Chassis, Front)
         && OriginalCars.Has(ModPart.Engine, model, Chassis, Engine);
@@ -136,6 +138,16 @@ public static class OriginalCars
     public static int Model(string name) => Models.TryGetValue(name, out var model) ? model : -1;
 
     public static bool HasModel(int model) => Ids.Contains(model);
+
+    public static string Name(int model)
+    {
+        foreach (var (name, id) in Models)
+        {
+            if (id == model)
+                return name;
+        }
+        return null;
+    }
 
     // id null = whatever is behind it
     public static bool Has(ModPart part, int model, byte chassis, byte value, ulong? id = null)

@@ -151,6 +151,14 @@ public enum StatBoard : byte
     Earnings = 2,
 }
 
+public enum DriftBoard : byte
+{
+    HarunaRoom = 0,
+    HarunaAllTime = 1,
+    EbisuRoom = 2,
+    EbisuAllTime = 3,
+}
+
 public struct StatEntry
 {
     public ushort Rank;

@@ -6,6 +6,7 @@ using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using PlanetJem.Input;
 using PlanetJem.UI.Hints;
 using PlanetJem.UI.PauseMap;
+using UnityEngine;
 
 namespace NightRunnersMP;
 
@@ -96,6 +97,38 @@ internal static class MapGarages
             if (entrance.gameObject.scene.IsValid() && entrance.homegarageSpotID == homegarageSpot.HouseSaveID._CAR_STORAGE && entrance.jumpToGarage_spawnPoint != null)
                 return _storage = entrance;
         return null;
+    }
+
+    // the game shuts the door behind the car
+    public static bool WayOut(Vector3 from, out Vector3 position, out Quaternion rotation)
+    {
+        position = from;
+        rotation = Quaternion.identity;
+        var garages = GodConstant.Instance?.floatingPoint_drivingScene?.homegarageSpot_garages;
+        if (garages == null)
+            return false;
+        foreach (var garage in garages)
+        {
+            var entrance = garage != null ? garage.garage_changeScene : null;
+            if (entrance == null || entrance.jumpToGarage_spawnPoint == null || entrance.homegarageSpawnPoint == null || entrance.endCinematic == null)
+                continue;
+            // this trigger covers the room behind the door
+            var room = entrance.endCinematic.GetComponent<BoxCollider>();
+            if (room == null)
+                continue;
+            var at = room.transform.InverseTransformPoint(from) - room.center;
+            var half = room.size / 2;
+            if (Mathf.Abs(at.x) > half.x || Mathf.Abs(at.y) > half.y || Mathf.Abs(at.z) > half.z)
+                continue;
+            var spot = entrance.jumpToGarage_spawnPoint;
+            position = spot.position;
+            rotation = spot.rotation;
+            // some of these spots face the door
+            if (Vector3.Dot(spot.forward, entrance.homegarageSpawnPoint.forward) < -0.5f)
+                rotation *= Quaternion.Euler(0, 180, 0);
+            return true;
+        }
+        return false;
     }
 
     private static changeScene GarageOf(PauseMapMarker marker)

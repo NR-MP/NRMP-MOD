@@ -24,6 +24,7 @@ public class NetBehaviour : MonoBehaviour
     // the newest protocol an older server still takes
     private const ushort LegacyVersion = Protocol.RoomsVersion - 1;
     private const int TicketRefreshSeconds = 6 * 3600;
+    private const float SlowTicketSeconds = 5f;
     private const string NoMap = "\n\n";
     private const float ReconnectSeconds = 5f;
     private const int NameLabelRange = 100;
@@ -79,6 +80,7 @@ public class NetBehaviour : MonoBehaviour
     private GamePacer _gamePacer = new();
     private GameNet _gameNet;
     private ModdedCars _modded;
+    private readonly CarSheet _sheet = new();
     private FreeWalk _freeWalk;
     private readonly NetDataWriter _gameWriter = new();
 #endif
@@ -105,6 +107,7 @@ public class NetBehaviour : MonoBehaviour
     private System.Threading.Tasks.Task<string> _ticketWork;
     private System.Threading.Tasks.Task<string> _refreshWork;
     private float _ticketAt;
+    private float _ticketAsked;
     private ulong _queue;
     private ushort _rulesAsked;
     private ushort _sequence;
@@ -113,6 +116,7 @@ public class NetBehaviour : MonoBehaviour
     private const float SoloNoticeSeconds = 5f;
     private bool _welcomed;
     private bool _fatal;
+    private RejectReason _refusedFor;
     private byte _myId;
     private string _myName = "";
     // "" is the HUB, null = picks one on the room window
@@ -242,7 +246,8 @@ public class NetBehaviour : MonoBehaviour
         _builds.Spawning = () => _cars.Busy;
         _lobby = new Lobby(Log, SetOnline, SkipIntro);
         _tv = new GarageTv(Log, ReadSteam, () => _online, SetOnline, OpenServers, AskStatus);
-        _browser = new ServerBrowser(AskStatus);
+        Web.Log = Log;
+        _browser = new ServerBrowser(AskStatus, BepInEx.Paths.ConfigPath);
         _picker = new CarPicker(Log, _cars);
 #if GAME_ONLINE
         CarScreen.Picker = _picker;
@@ -299,6 +304,8 @@ public class NetBehaviour : MonoBehaviour
         GameHooks.Say = SendChat;
         GameHooks.ChatColor = _chat.NameColor;
         GameHooks.Race = _rooms.GameRace;
+        GameHooks.Notice = text => _chat.AddNotice(text);
+        GameHooks.KnowsTies = slot => _remotes.TryGetValue(slot, out var rival) && rival.KnowsTies;
         LiverySync.Shared = () => GodConstant.Instance?.gameSettings is not { game_shareLivery: 0 };
         _liveries.Shows = ShowsLivery;
         GameHooks.Vote = _rooms.CastVote;
@@ -319,7 +326,7 @@ public class NetBehaviour : MonoBehaviour
         OnlineScreen.Hooks = new OnlineScreen.Host
         {
             Rooms = _rooms, Browser = _browser, Join = JoinServer, GoOffline = () => SetOnline(false), IsOnline = () => _online, IsWelcomed = () => _welcomed || _peer != null && _rooms.Me != null,
-            Status = () => _fatal && _problem != null ? _problem : _status, RulesAsked = () => _rulesAsked != 0, AgreeRules = () => SendChat(AgreeCommand),
+            Status = () => _fatal && _problem != null ? _problem : _status, RulesAsked = () => _rulesAsked != 0, Outdated = () => _fatal && _refusedFor == RejectReason.VersionMismatch, AgreeRules = () => SendChat(AgreeCommand),
             TeleportTo = TeleportToRow,
             Bets = _bets, Watch = WatchRace, Watching = () => _spectate.Active, SwitchSeat = () => _spectate.Switch(),
             StopWatching = StopWatching,
@@ -348,7 +355,18 @@ public class NetBehaviour : MonoBehaviour
         _isParked = IsParked;
         _maps = new Maps(Log, _teleports, Tell) { Changed = () => { _crash.Reset(); UpdateScene(); } };
 #if GAME_ONLINE
-        _drift = new DriftScore();
+        _drift = new DriftScore
+        {
+            Banked = score =>
+            {
+                if (!_welcomed)
+                    return;
+                if (_maps.Current == null)
+                    _rooms.SendDrift(DriftBoard.HarunaRoom, score);
+                else if (_maps.Current.Id == "ebisu")
+                    _rooms.SendDrift(DriftBoard.EbisuRoom, score);
+            },
+        };
         MapScreen.Hooks = new MapScreen.Host
         {
             Maps = _maps, Teleports = _teleports, Others = () => _remotes.Values, ToPlayer = remote => _teleports.ToPlayer(remote, LocatePlayer, false, true),
@@ -361,7 +379,7 @@ public class NetBehaviour : MonoBehaviour
         _spectate = new Spectate(Log, _teleports, LocatePlayer, p => _origin.ToWorld(ToNum(p), RefreshOrigin()), w => ToUnity(_origin.ToLocal(w, RefreshOrigin())),
             _remotes, text => _chat.AddNotice(text));
 #if GAME_ONLINE
-        _ride = new Ride(Log, _remotes, _freeWalk, _spectate, text => _chat.AddNotice(text));
+        _ride = new Ride(Log, _remotes, _freeWalk, _spectate, text => _chat.AddNotice(text)) { Indoors = remote => _gameNet.Indoors(remote.Id) };
         _spectate.InRace = remote => _bets.RaceOf(remote.Id) != null || remote.Racing;
         _spectate.RivalOf = remote => _bets.RaceOf(remote.Id) is { } race && _remotes.TryGetValue(race.First == remote.Id ? race.Second : race.First, out var rival) ? rival : null;
         _battle = new CrewBattle(new CrewBattle.Host
@@ -381,6 +399,12 @@ public class NetBehaviour : MonoBehaviour
         _spectate.SwitchHint = () => $"  ·  {GameInput.GetBindingDisplayName(SwitchKey)} TO SWITCH";
         _spectate.Begun = _traffic.Clear;
         _spectate.StopHint = "ONLINE > RACES TO STOP, PHONE > GAMBLE TO BET";
+        RaceRank.Hooks = new RaceRank.Host
+        {
+            Send = SendRace,
+            Me = () => _myId,
+            NameOf = slot => slot == _myId ? _myName : _remotes.TryGetValue(slot, out var remote) ? remote.Name : "?",
+        };
         PhoneGamble.Hooks = new PhoneGamble.Host
         {
             Bets = _bets,
@@ -862,6 +886,8 @@ public class NetBehaviour : MonoBehaviour
         _net.PollEvents();
         if (_online && _peer == null && !_fatal && Time.unscaledTime >= _nextConnect)
             Connect();
+        if (_peer != null && !_legacy)
+            _rooms.TickPc(Host, Port);
 
         TickAccount();
 #if GAME_ONLINE
@@ -946,6 +972,15 @@ public class NetBehaviour : MonoBehaviour
         if (_welcomed && _car != null)
             SendModel();
 #if GAME_ONLINE
+        if (_welcomed && _sheet.Answer(_car, out var number, out var values))
+        {
+            var readAt = (uint)(long)PoseTimeMs();
+            SendRace(w =>
+            {
+                w.Put((byte)MsgType.CarDetails);
+                CarDetails.WriteAnswer(w, number, readAt, values);
+            });
+        }
         if (_welcomed && GameCars && _modded.Tick(_car))
         {
             foreach (var remote in _remotes.Values)
@@ -1040,7 +1075,7 @@ public class NetBehaviour : MonoBehaviour
         if (racing != _sentRace)
         {
             _sentRace = racing;
-            SendBlob(BlobKind.Race, racing != Protocol.NoRacer ? new[] { racing } : Array.Empty<byte>());
+            SendRival(racing);
         }
     }
 
@@ -1265,6 +1300,10 @@ public class NetBehaviour : MonoBehaviour
         _writer.Put(blob);
         _peer.Send(_writer, DeliveryMethod.ReliableOrdered);
     }
+
+    // older mods only read the first byte
+    [HideFromIl2Cpp]
+    private void SendRival(byte rival) => SendBlob(BlobKind.Race, new byte[] { rival, 1 });
 
     private void SharePing(long now)
     {
@@ -1603,10 +1642,14 @@ public class NetBehaviour : MonoBehaviour
         if (!_legacy && Account.SignedIn)
         {
             // a ticket is made out to one server and only lasts a couple of minutes, so it's asked for right before joining
-            _ticketWork ??= Account.Ticket(Host, Port);
+            if (_ticketWork == null)
+            {
+                _ticketWork = Account.Ticket(Host, Port);
+                _ticketAsked = Time.unscaledTime;
+            }
             if (!_ticketWork.IsCompleted)
             {
-                _status = "signing in";
+                _status = Time.unscaledTime - _ticketAsked > SlowTicketSeconds ? "signing in, the website is slow to answer" : "signing in";
                 return;
             }
             ticket = _ticketWork.Result;
@@ -1639,6 +1682,7 @@ public class NetBehaviour : MonoBehaviour
             hello.Flag = "";
 #endif
             hello.Ticket = ticket;
+            hello.Mod = Plugin.Version;
             hello.Queue = _queue;
             hello.Terms = Plugin.RulesAgreed($"{Host}:{Port}");
 #if GAME_ONLINE
@@ -2172,6 +2216,7 @@ public class NetBehaviour : MonoBehaviour
                 }
                 _owner._status = $"rejected: {reason}";
                 _owner._fatal = true;
+                _owner._refusedFor = reason;
                 Log.LogError($"Server rejected us: {reason}");
                 var why = reason switch
                 {
@@ -2204,13 +2249,14 @@ public class NetBehaviour : MonoBehaviour
             _owner._welcomed = false;
             _owner._rooms.Reset();
 #if GAME_ONLINE
-            _owner._gameNet.Stop();
+            _owner._gameNet.Stop(info.Reason == DisconnectReason.RemoteConnectionClose && info.AdditionalData.AvailableBytes == 0);
 #endif
             _owner._race.OnLostServer();
             _owner._liveries.Reset();
             _owner._sentCar = 0;
 #if GAME_ONLINE
             _owner._modded.Reset();
+            _owner._sheet.Reset();
 #endif
             _owner._sentPaint = null;
             _owner._sentFinish = null;
@@ -2320,6 +2366,9 @@ public class NetBehaviour : MonoBehaviour
                     _owner._welcomedAt = Time.unscaledTime;
                     _owner._sentTrafficFlags = 0;
                     _owner._shared.SetMe(_owner._myId);
+#if GAME_ONLINE
+                    RaceRank.Welcomed();
+#endif
                     _owner._status = $"online as {_owner._myName}";
                     _owner._myAvatar ??= Avatars.Initial(_owner._myName);
                     if (moved)
@@ -2327,6 +2376,7 @@ public class NetBehaviour : MonoBehaviour
                     _owner._queue = 0;
                     _owner.SendPicture();
                     _owner.Identify();
+                    _owner.SendRival(_owner._sentRace);
                     Avatars.FindFont();
                     _owner._tries = 0;
                     if (UpdateCheck.Newer != null)
@@ -2344,6 +2394,7 @@ public class NetBehaviour : MonoBehaviour
 #if GAME_ONLINE
                     _owner._stage.Forget(id);
                     _owner._modded.Forget(id);
+                    RaceRank.Forget(id);
 #endif
                     if (_owner._remotes.Remove(id, out var gone))
                     {
@@ -2519,6 +2570,13 @@ public class NetBehaviour : MonoBehaviour
                 case MsgType.CarMods:
                     _owner._modded.Declared(reader);
                     break;
+                case MsgType.CarDetails:
+                    if (CarDetails.TryReadAsk(reader, out var number, out var names))
+                        _owner._sheet.Asked(number, names);
+                    break;
+                case MsgType.RaceRank:
+                    RaceRank.Receive(reader);
+                    break;
 #endif
                 case MsgType.LiveRaces:
                 case MsgType.BetSlip:
@@ -2552,7 +2610,10 @@ public class NetBehaviour : MonoBehaviour
             else if (kind == BlobKind.Duel)
                 remote.Duel = DuelState.Read(blob);
             else if (kind == BlobKind.Race)
+            {
                 remote.RaceRival = blob.Length > 0 ? blob[0] : Protocol.NoRacer;
+                remote.KnowsTies = blob.Length > 1 && blob[1] > 0;
+            }
             else if (kind == BlobKind.ChatColour)
                 remote.ChatColour = blob.Length == 1 && blob[0] < ChatBox.Picks.Length ? blob[0] : (byte)0;
             else if (kind == BlobKind.Character)

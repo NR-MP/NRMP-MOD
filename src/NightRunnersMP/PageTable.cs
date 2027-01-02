@@ -26,6 +26,7 @@ internal sealed class PageTable
     private readonly string _tabHint;
     private string _tabsKey;
     private string _columnsKey;
+    private UIText _lastTab;
     private readonly float _barRight;
     private float _barCut;
 
@@ -130,7 +131,30 @@ internal sealed class PageTable
             _view.tabs_.SetText(i, names[i]);
         _view.ShowTabs(true);
         _view.LayOutTabs(count, active);
+        LastTab(names.Count > MaxTabs ? names[MaxTabs] : null, active);
     }
+
+    // the game's page only has six tabs
+    private void LastTab(string name, int active)
+    {
+        if (name == null)
+        {
+            _lastTab?.gameObject.SetActive(false);
+            return;
+        }
+        UIText first = _view.tabs_.GetCell(0), second = _view.tabs_.GetCell(1), last = _view.tabs_.GetCell(MaxTabs - 1);
+        if (_lastTab == null)
+            _lastTab = UnityEngine.Object.Instantiate(last.gameObject, last.transform.parent).GetComponent<UIText>();
+        var gap = Left(second) - Left(first) - Width(first);
+        _lastTab.gameObject.SetActive(true);
+        _lastTab.SetText(name);
+        _lastTab.RectTransform.anchoredPosition = last.RectTransform.anchoredPosition + new Vector2(Width(last) + gap, 0f);
+        _lastTab.Color = active == MaxTabs ? Mine : active == 0 ? second.Color : first.Color;
+    }
+
+    private static float Left(UIText text) => text.RectTransform.anchoredPosition.x;
+
+    private static float Width(UIText text) => text.GetPreferredValues(text.Text, float.PositiveInfinity, float.PositiveInfinity).x;
 
     // four columns with a place, two wide ones without
     public void Columns(string name, string rep, string place, string value)

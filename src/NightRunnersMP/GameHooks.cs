@@ -15,6 +15,8 @@ internal static class GameHooks
     private static bool _complained;
 
     public static GameNet Net;
+    public static Action<string> Notice;
+    public static Func<byte, bool> KnowsTies;
 
     // players the mod draws itself (older game versions, bots): name, car and where the plate hangs
     public static Func<System.Collections.Generic.List<(byte Slot, string Name, RCC_CarControllerV3 Car, UnityEngine.Transform Anchor)>> Others;
@@ -76,7 +78,13 @@ internal static class GameHooks
         harmony.Patch(AccessTools.Method(typeof(NetTraffic), nameof(NetTraffic.SendStates)), new HarmonyMethod(hooks, nameof(ShowTraffic)), new HarmonyMethod(hooks, nameof(ShownTraffic)));
         harmony.Patch(AccessTools.PropertyGetter(typeof(NetSystem), nameof(NetSystem.Session)), new HarmonyMethod(hooks, nameof(Session)));
         harmony.Patch(AccessTools.Method(typeof(NetSystem), nameof(NetSystem.ReportPlayerRace)), new HarmonyMethod(hooks, nameof(ReportPlayerRace)));
+        harmony.Patch(AccessTools.Method(typeof(GodConstant), nameof(GodConstant.raceRewardsPvp)), new HarmonyMethod(hooks, nameof(PvpRewards)));
         harmony.Patch(AccessTools.Method(typeof(RaceHost), "EndPvpEarly"), new HarmonyMethod(hooks, nameof(EndPvpEarly)));
+        harmony.Patch(AccessTools.Method(typeof(RaceHost), "SettlePvp"), new HarmonyMethod(hooks, nameof(SettlePvp)));
+        harmony.Patch(AccessTools.Method(typeof(RaceHost), "BeginPvp"), new HarmonyMethod(hooks, nameof(BeginPvp)));
+        harmony.Patch(AccessTools.Method(typeof(RaceHost), "NotePvpRound"), new HarmonyMethod(hooks, nameof(NotePvpRound)));
+        harmony.Patch(AccessTools.Method(typeof(PlanetJem.Multiplayer.PlayerRace), "SendFinish"), null, new HarmonyMethod(hooks, nameof(FinishSent)));
+        harmony.Patch(AccessTools.Method(typeof(PlanetJem.UI.CinematicScreen), "ShowRaceResults"), null, new HarmonyMethod(hooks, nameof(ResultsTitle)));
         HookMeetspotEntry();
         _leftRoom = HasLeftRoom;
         _leftRoomHook = BepInEx.Unity.IL2CPP.Hook.INativeDetour.CreateAndApply(NativeCode(AccessTools.Method(typeof(NetSystem), "HasLeftRoom")), _leftRoom, out _gameLeftRoom);
@@ -88,17 +96,33 @@ internal static class GameHooks
     // the game's own result goes nowhere without its server. the NRMP server gets told, it counts once both games say the same
     private static void ReportPlayerRace(PlanetJem.Multiplayer.PlayerRace race, PlanetJem.Net.RaceWinner winner)
     {
-        if (!On || race == null)
+        if (!On || race == null || Voided(race))
             return;
         var other = race.Other.Value;
-        var won = winner == PlanetJem.Net.RaceWinner.Sender ? Net.Session.LocalSlot.Value : winner == PlanetJem.Net.RaceWinner.Receiver ? other : Protocol.NoSlot;
+        var won = Drawn(race) ? Protocol.NoSlot : winner == PlanetJem.Net.RaceWinner.Sender ? Net.Session.LocalSlot.Value : winner == PlanetJem.Net.RaceWinner.Receiver ? other : Protocol.NoSlot;
         _log.LogInfo($"Game netcode race: #{race.Id} with {race.OtherName} (slot {other}) over, {(won == Protocol.NoSlot ? "no winner" : won == other ? "they won" : "I won")}, {race.Race}, bet {race.Bet}");
         Race?.Invoke(GameRaceStage.Ended, other, (int)race.Race, race.Bet, won);
     }
 
-    // the game hands the race to whoever stays, also when the other one was already over the line
-    private static void EndPvpEarly(RaceHost __instance, ref RaceHost.PvpEnd end)
+    private static bool PvpRewards(GodConstant __instance)
     {
+        if (!_calledOff && (!On || !RaceRank.Free))
+            return true;
+        __instance.race_cancel();
+        __instance.race_rewardMoney = 0;
+        __instance.race_rewardProfit = 0;
+        _log.LogInfo($"Game netcode race: {(Voided(NetSystem.CurrentPlayerRace) ? "the server went down" : _calledOff ? "a draw" : "unranked")}, bets go back");
+        return false;
+    }
+
+    // the game hands the race to whoever stays, also when the other one was already over the line
+    private static void EndPvpEarly(RaceHost __instance, ref RaceHost.PvpEnd end, ref string message)
+    {
+        if (Voided(__instance.pvp_))
+        {
+            message = "The server restarted, the race doesn't count";
+            return;
+        }
         if (!On || end != RaceHost.PvpEnd.Win || __instance.IsBattle || __instance.pvp_ is not { OtherForfeited: false } race || __instance.playerCar_ is { racer_isFinished: true })
             return;
         if (__instance.roundLosses_ + 1 < PlanetJem.Net.RaceInviteRules.WinsNeeded(__instance.roundTotal_) || !race.TryGetOtherFinish(__instance.pvpRound_, out _, out _, out _))
@@ -106,6 +130,102 @@ internal static class GameHooks
         _log.LogInfo($"Game netcode race: {race.OtherName} finished before leaving, that's their win");
         end = RaceHost.PvpEnd.Loss;
     }
+
+    // stays a loss, the game's own void end hangs on a black screen
+    private static void SettlePvp(RaceHost __instance) => _calledOff = Voided(__instance.pvp_) || Drawn(__instance.pvp_);
+
+    private const int TieMs = 10;
+
+    // the game gives ties to the challenger and shows a different time than it compares
+    private static void NotePvpRound(RaceHost __instance, bool won)
+    {
+        _tied = false;
+        if (!On || __instance.IsBattle || __instance.pvp_ is not { } race || __instance.playerCar_ is not { } mine || __instance.opponentCar_ is not { } theirs)
+            return;
+        if (!__instance.pvpFinishSent_ || !race.TryGetOtherFinish(__instance.pvpRound_, out var sent, out _, out _))
+            return;
+        var other = PlanetJem.Multiplayer.PlayerRace.AsSent(sent);
+        var gap = (int)Math.Round((__instance.pvpLocalFinishAt_ - other) * 1000);
+        var tie = Math.Abs(gap) <= TieMs && KnowsTies?.Invoke(race.Other.Value) == true;
+        var first = Math.Min(__instance.pvpLocalFinishAt_, other);
+        mine.timeText = Clock((tie ? first : __instance.pvpLocalFinishAt_) - __instance.pvpLaunchAt_);
+        theirs.timeText = Clock((tie ? first : other) - __instance.pvpLaunchAt_);
+        _log.LogInfo($"Game netcode race: round {__instance.pvpRound_}, {Math.Abs(gap)} ms between us{(tie ? ", a tie" : gap < 0 ? ", I was first" : ", they were first")}");
+        _tied = tie;
+        if (!tie)
+            return;
+        if (__instance.roundTotal_ <= 1)
+        {
+            _drawn = race;
+            Notice?.Invoke("It's a draw, bets go back");
+            return;
+        }
+        // the game adds the round after this
+        if (won)
+            __instance.roundWins_--;
+        else
+            __instance.roundLosses_--;
+        Notice?.Invoke("That round was a tie, it gets driven again");
+    }
+
+    private static IntPtr _finished;
+    private static double _finishedAt;
+
+    private static void FinishSent(PlanetJem.Multiplayer.PlayerRace __instance, double at)
+    {
+        _finished = __instance.Pointer;
+        _finishedAt = at;
+        HoldFinish();
+    }
+
+    // the game calls it a win if the rival still drives 1 ms after our finish
+    public static void HoldFinish()
+    {
+        if (!On || NetSystem.CurrentPlayerRace is not { } race || race.Pointer != _finished || KnowsTies?.Invoke(race.Other.Value) != true)
+            return;
+        if (race.OtherProgressAt > _finishedAt && race.OtherProgressAt <= _finishedAt + (TieMs + 1) / 1000.0)
+            race.OtherProgressAt = _finishedAt;
+    }
+
+    private static void BeginPvp()
+    {
+        _tied = false;
+        _drawn = null;
+    }
+
+    private const string DrawTitle = "DRAW";
+    private static bool _tied;
+    private static string _title;
+
+    private static void ResultsTitle(PlanetJem.UI.CinematicScreen __instance)
+    {
+        foreach (var text in __instance.GetComponentsInChildren<TMPro.TMP_Text>(true))
+        {
+            if (text.name != "UI_Text_results")
+                continue;
+            if (On && _tied)
+            {
+                if (text.text != DrawTitle)
+                    _title = text.text;
+                text.text = DrawTitle;
+            }
+            else if (_title != null && text.text == DrawTitle)
+                text.text = _title;
+        }
+    }
+
+    private static string Clock(double seconds) => TimeSpan.FromSeconds(Math.Max(0, seconds)).ToString(@"mm\:ss\.ff", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static PlanetJem.Multiplayer.PlayerRace _drawn;
+
+    private static bool Drawn(PlanetJem.Multiplayer.PlayerRace race) => race != null && _drawn != null && race.Pointer == _drawn.Pointer;
+
+    private static bool _calledOff;
+    private static PlanetJem.Multiplayer.PlayerRace _voided;
+
+    public static void VoidRace() => _voided = NetSystem.CurrentPlayerRace;
+
+    private static bool Voided(PlanetJem.Multiplayer.PlayerRace race) => race != null && _voided != null && race.Pointer == _voided.Pointer;
 
     private static void InSession(ref bool __result)
     {
@@ -604,6 +724,7 @@ internal static class GameHooks
         if (net == null)
             return false;
         net.ConfigureRaces();
+        RaceRank.Challenging(slot.Value);
         var god = GodConstant.Instance;
         var invite = Net.Races.SendInvite(Net.Session, slot, Net.NameOf(slot.Value), race, rounds, bet, traffic, collisions, god != null ? god.player_RepCurrentMeetSpot : 0, god != null ? god.player_raceCrew : default, NetSystem.LocalSpec());
         __result = invite != null;
@@ -652,6 +773,9 @@ internal static class GameHooks
         var items = *(IntPtr*)(list.Pointer + 2 * IntPtr.Size);
         Buffer.MemoryCopy((void*)(target.Pointer + 2 * IntPtr.Size), (void*)(items + 4 * IntPtr.Size + index * RaceTargetSize), RaceTargetSize, RaceTargetSize);
     }
+
+    internal static unsafe byte SlotAt(Il2CppSystem.Collections.Generic.List<RaceTarget> list, int index) =>
+        *(byte*)(*(IntPtr*)(list.Pointer + 2 * IntPtr.Size) + 4 * IntPtr.Size + index * RaceTargetSize);
 
     public static unsafe string Describe(Il2CppSystem.Collections.Generic.List<RaceTarget> list)
     {

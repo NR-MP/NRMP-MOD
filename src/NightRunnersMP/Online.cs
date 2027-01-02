@@ -70,6 +70,7 @@ internal sealed class Online
     public TrialBoard Trials { get; private set; }
     public readonly Dictionary<int, TrialBoard> TrialBoards = new();
     public event Action<TrialBoard, TrialBoard> TrialsCame;
+    public readonly Dictionary<DriftBoard, List<StatEntry>> Drifts = new();
     public readonly Dictionary<StatBoard, List<StatEntry>> Stats = new();
     public readonly Dictionary<byte, byte[]> Places = new();
     public readonly Dictionary<ushort, Dictionary<byte, byte>> Meets = new();
@@ -110,7 +111,10 @@ internal sealed class Online
     public void Reset()
     {
         _onListed = null;
+        _pc = null;
+        _pcSent = false;
         _guestTold = _guestRaced = false;
+        GuestReason = "";
         Welcomed(false);
         Room = null;
         Me = null;
@@ -119,6 +123,7 @@ internal sealed class Online
         Trials = null;
         TrialBoards.Clear();
         Stats.Clear();
+        Drifts.Clear();
         Listed = new();
         Friends = new();
         Invites = new();
@@ -202,6 +207,9 @@ internal sealed class Online
 
     private Task<bool> _onListed;
     private bool _guestTold;
+
+    public string GuestReason = "";
+
     private bool _guestRaced;
 
     private bool Unlinked => Active && Me is { Guest: true } && !Account.SignedIn && !Account.Linking;
@@ -219,6 +227,22 @@ internal sealed class Online
             _say("You're a guest, so races don't count on the website. Type /link to sign in");
     }
 
+    private Task<byte[]> _pc;
+    private bool _pcSent;
+
+    public void TickPc(string host, int port)
+    {
+        _pc ??= PcCode.For(host, port);
+        if (_pcSent || !Active || !_pc.IsCompleted)
+            return;
+        _pcSent = true;
+        if (!_pc.IsCompletedSuccessfully || _pc.Result == null)
+            return;
+        Start(MsgType.PcCode);
+        _writer.Put(_pc.Result);
+        Ship();
+    }
+
     public void GameRace(GameRaceStage stage, byte slot, int route, int wager, byte winner)
     {
         if (stage == GameRaceStage.Ended && !_guestRaced && Unlinked && _onListed is { IsCompletedSuccessfully: true, Result: true })
@@ -233,6 +257,9 @@ internal sealed class Online
         _writer.Put(wager);
         _writer.Put(winner);
         _writer.Put(0);
+#if GAME_ONLINE
+        _writer.Put(RaceRank.Unranked(slot));
+#endif
         Ship();
     }
 
@@ -281,6 +308,24 @@ internal sealed class Online
             return;
         Start(MsgType.StatsWant);
         _writer.Put((byte)kind);
+        Ship();
+    }
+
+    public void WantDrifts(DriftBoard list) => Drift(list, 0);
+
+    public void SendDrift(DriftBoard list, int score)
+    {
+        if (Drifts.Count > 0 && !(Drifts.TryGetValue(list, out var drifts) && drifts.Exists(d => d.Account == Me?.Id && d.Value >= score)))
+            Drift(list, score);
+    }
+
+    private void Drift(DriftBoard list, int score)
+    {
+        if (!Active)
+            return;
+        Start(MsgType.Drift);
+        _writer.Put((byte)list);
+        _writer.Put(score);
         Ship();
     }
 
@@ -517,7 +562,13 @@ internal sealed class Online
                 // only a server with rooms sends this, and it comes before the first room does
                 Active = true;
                 Changed?.Invoke();
-                if (Me.Value.Guest && Account.SignedIn)
+                if (Me.Value.Guest && Account.TicketProblem.Length > 0)
+                {
+                    _guestTold = true;
+                    GuestReason = $"You're on as a guest, races here won't count. {Account.TicketProblem}";
+                    _say(GuestReason);
+                }
+                else if (Me.Value.Guest && Account.SignedIn)
                     _say("This server couldn't check your account, you're on as a guest. Races here won't count");
                 if (!string.IsNullOrEmpty(Me.Value.Restriction))
                     _say(SafeText.Clean(Me.Value.Restriction, Protocol.MaxChatLength));
@@ -528,6 +579,11 @@ internal sealed class Online
                 if (before != Room.Code && Room.Max > 0)
                     _say(Room.Code.Length == 0 ? "You're in the HUB"
                         : $"You're in {Clean(Room.Name)}, code {Room.Code}{(Room.Private ? ", only people with the code get in" : "")}");
+                if (before != Room.Code && Room.Max > 0)
+                {
+                    Drifts.Remove(DriftBoard.EbisuRoom);
+                    WantDrifts(DriftBoard.HarunaRoom);
+                }
                 Changed?.Invoke();
                 return true;
             case MsgType.Rooms:
@@ -638,6 +694,11 @@ internal sealed class Online
                 for (var n = reader.GetByte(); n > 0; n--)
                     stats.Add(StatEntry.Read(reader));
                 Stats[kind] = stats;
+                return true;
+            case MsgType.Drift:
+                var drifts = Drifts[(DriftBoard)reader.GetByte()] = new List<StatEntry>();
+                for (var n = reader.GetByte(); n > 0; n--)
+                    drifts.Add(StatEntry.Read(reader));
                 return true;
             case MsgType.RaceInvite:
                 ShowSeries(SeriesInfo.Read(reader));

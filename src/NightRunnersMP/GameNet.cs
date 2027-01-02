@@ -155,6 +155,7 @@ internal sealed class GameNet
     public RoomMember? MemberOf(byte slot) => Running ? Room?.Member(slot) : null;
     public NetMeetspotRooms Rooms => _rooms;
     public NetPlaces Places => _places;
+    public bool Indoors(byte slot) => Running && _places.Get(_seen, Slot(slot)).Place is PlayerPlace.Garage or PlayerPlace.Storage or PlayerPlace.Meetspot;
     public NetRaces Races => _races;
     public IEnumerable<byte> Slots => _session.Slots;
     public string NameOf(byte slot) => _session.NameOf(slot);
@@ -368,7 +369,10 @@ internal sealed class GameNet
                 + $"traffic {race.Traffic}, collisions {race.Collisions}, offers {race.Offers}, jumps {race.Jumps}{(race.OtherGone ? ", other left" : "")}{(race.OtherForfeited ? ", other forfeited" : "")}";
         var racing = race is { Step: PlayerRaceStep.Racing };
         if (racing && !_raceTold)
+        {
+            RaceRank.Started(race.Other.Value);
             GameHooks.Race?.Invoke(GameRaceStage.Started, race.Other.Value, (int)race.Race, race.Bet, Protocol.NoSlot);
+        }
         _raceTold = racing;
         if (text == _raceSeen)
             return;
@@ -632,10 +636,12 @@ internal sealed class GameNet
         }
     }
 
-    public void Stop()
+    public void Stop(bool serverGone = false)
     {
         if (_session == null)
             return;
+        if (serverGone)
+            GameHooks.VoidRace();
         _jumps.Clear();
         _stands?.Clear();
         _lamps?.Clear();
@@ -877,6 +883,7 @@ internal sealed class GameNet
                         break;
                     case NetMessageType.Race:
                         _races.OnMessage(_seen, slot, ref reader);
+                        GameHooks.HoldFinish();
                         break;
                     default:
                         _ignored++;

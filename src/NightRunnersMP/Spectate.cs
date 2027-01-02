@@ -296,13 +296,13 @@ internal sealed class Spectate
             var away = Num.Vector3.Distance(trail[i].At, door.At);
             if (away >= NearMetres)
                 break;
-            if (away < ParkGap || !Clear(_toLocal(trail[i].At), trail[i].Turn))
+            if (away < ParkGap || Entrance(_toLocal(trail[i].At)) || !Clear(_toLocal(trail[i].At), trail[i].Turn))
                 continue;
             (_home, _homeTurn) = trail[i];
             return true;
         }
         var behind = _toLocal(door.At) - door.Turn * Vector3.forward * ParkGap;
-        if (!back && Clear(behind, door.Turn) && Physics.Raycast(behind + Vector3.up * 2f, Vector3.down, out var ground, 5f, ~0, QueryTriggerInteraction.Ignore))
+        if (!back && !Entrance(behind) && Clear(behind, door.Turn) && Physics.Raycast(behind + Vector3.up * 2f, Vector3.down, out var ground, 5f, ~0, QueryTriggerInteraction.Ignore))
         {
             _home = _toWorld(ground.point + Vector3.up * 0.3f);
             _homeTurn = door.Turn;
@@ -310,6 +310,15 @@ internal sealed class Spectate
         }
         _exit = null;
         return false;
+    }
+
+    private static bool Entrance(Vector3 at)
+    {
+#if GAME_ONLINE
+        return FreeWalk.AtEntrance(at);
+#else
+        return false;
+#endif
     }
 
     private bool Clear(Vector3 at, Quaternion turn)

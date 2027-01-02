@@ -38,10 +38,10 @@ internal static partial class OnlineScreen
         var problem = Account.Problem.Length > 0 ? $"{Account.Problem}\n\n" : "";
         if (Account.NeedsName)
             return Account.Naming ? "Making your account"
-                : $"{problem}Signed in with Steam\n\nPick the name other players see.\nMaking the account means you agree\nto the rules on {Website}";
+                : $"{problem}Signed in\n\nPick the name other players see.\nMaking the account means you agree\nto the rules on {Website}";
         if (!Account.Linking)
-            return $"{problem}Sign in with your NRMP account\n\nYour browser opens {Website}\nand you sign in there with Steam.\nGuests can play, but their races\ndon't count on the website.";
-        return Account.Code.Length == 0 ? "Opening your browser"
+            return $"{problem}Sign in with your NRMP account\n\nYour browser opens {Website}\nand you sign in there.\nGuests can play, but their races\ndon't count on the website.";
+        return Account.Code.Length == 0 ? $"Asking {Website} for a sign-in code\n\nYour browser opens once it answers.\nA slow connection can take a minute."
             : $"Continue signing in through your browser\n\nApprove this game if the website shows\n\n{Account.Code}";
     }
 

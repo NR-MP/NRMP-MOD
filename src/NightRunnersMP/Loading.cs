@@ -3,6 +3,9 @@ using BepInEx.Logging;
 using Cysharp.Threading.Tasks;
 using HarmonyLib;
 using PlanetJem.Scenes;
+#if GAME_ONLINE
+using PlanetJem.UI.Pause;
+#endif
 using UnityEngine;
 
 namespace NightRunnersMP;
@@ -18,6 +21,8 @@ internal sealed class Loading
     private GodConstant _god;
     private RCC_DashboardInputs _ui;
     private GameObject _car;
+    private Rigidbody _held;
+    private RigidbodyConstraints _free;
     private bool _opened;
     private bool _released;
     private bool _forwarded;
@@ -49,6 +54,10 @@ internal sealed class Loading
         _ui = ui;
         _car = car;
         _opened = _released = _forwarded = _finalFade = _unload = false;
+#if GAME_ONLINE
+        // unloading the map under an open pause menu leaves the game paused
+        PauseController.CloseUnderBlackIfOpen();
+#endif
         _noPause = god.no_pauseGame;
         _freeze = god.freezeAllVehicles;
         god.no_pauseGame = true;
@@ -75,10 +84,12 @@ internal sealed class Loading
         {
             if (!Active)
                 return true;
-            if (!_opened && Time.unscaledTime - _startedAt >= OpenTimeout)
+            if (Time.unscaledTime - _startedAt >= OpenTimeout)
             {
+                if (!_opened)
+                    _log.LogWarning("Loading screen never asked for its scene, going on anyway");
                 _opened = true;
-                _log.LogWarning("Loading screen never asked for its scene, going on anyway");
+                return true;
             }
             return _opened && !(_ui != null && _ui.loading_fadingToBlack);
         }
@@ -93,6 +104,23 @@ internal sealed class Loading
         if (_god != null)
             _god.freezeAllVehicles = _freeze;
         _god?.LoadingScreen_Stop(true, false);
+    }
+
+    public void Hold(Rigidbody body)
+    {
+        if (!Active || body == _held)
+            return;
+        LetGo();
+        _held = body;
+        _free = body.constraints;
+        body.constraints = _free | RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezePositionZ | RigidbodyConstraints.FreezeRotationY;
+    }
+
+    private void LetGo()
+    {
+        if (_held != null)
+            _held.constraints = _free;
+        _held = null;
     }
 
     public bool Closed()
@@ -115,6 +143,7 @@ internal sealed class Loading
         if (!Active)
             return;
         Active = false;
+        LetGo();
         if (_current == this)
             _current = null;
         if (_god != null)

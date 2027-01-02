@@ -65,6 +65,8 @@ internal sealed class Ride
     private GameObject _seatOf;
     private float _side = -1f;
 
+    public Func<Remote, bool> Indoors = _ => false;
+
     public string Banner { get; private set; }
 
     // the same key gets me out of my own car
@@ -234,6 +236,12 @@ internal sealed class Ride
             return;
         }
         var driver = _spectate.Target;
+        if (Indoors(driver))
+        {
+            _spectate.Stop($"{driver.Tag} went inside, you got out at the door");
+            Set(RidePhase.None);
+            return;
+        }
         if (driver.Ride.Phase != RidePhase.Accept || driver.Ride.Other != _me)
         {
             _spectate.Stop($"{driver.Tag} ended the ride");
@@ -269,7 +277,8 @@ internal sealed class Ride
         if (seated)
             _until = float.MaxValue;
         var coming = theirs.Phase == RidePhase.Ask && theirs.Other == _me && Time.unscaledTime < _until;
-        if (_walk.Out || !_enabled.Value || !seated && (!coming || !free))
+        var inside = GodConstant.Instance?.scene_currentType is GodConstant.Scene_currentType.GARAGE or GodConstant.Scene_currentType.STORAGE or GodConstant.Scene_currentType.MEETSPOT;
+        if (_walk.Out || inside || !_enabled.Value || !seated && (!coming || !free))
         {
             if (_until == float.MaxValue)
                 _notice(_walk.Out ? $"You got out, so did {passenger.Tag}" : $"{passenger.Tag} got out");

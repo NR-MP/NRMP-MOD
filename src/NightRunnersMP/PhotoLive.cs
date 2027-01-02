@@ -5,6 +5,7 @@ using PlanetJem.Multiplayer;
 using PlanetJem.PhotoMode;
 using PlanetJem.Walk;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace NightRunnersMP;
 
@@ -16,6 +17,10 @@ internal static class PhotoLive
     private static Vector3 _velocity;
     private static Vector3 _spin;
     private static bool _movingOthers;
+    private static WalkBody _shown;
+    private static Transform _head;
+    private static Vector3 _headWas;
+    private static float _nextShadows;
 
     public static bool Open => GameHooks.Net is { Running: true } && PhotomodeController.IsActive;
 
@@ -29,6 +34,52 @@ internal static class PhotoLive
         harmony.Patch(AccessTools.Method(typeof(PhotomodeController), "CompleteExit"), postfix: new HarmonyMethod(self, nameof(Release)));
         harmony.Patch(AccessTools.Method(typeof(NetCars), nameof(NetCars.Tick)), new HarmonyMethod(self, nameof(MoveOthers)), finalizer: new HarmonyMethod(self, nameof(MovedOthers)));
         harmony.Patch(AccessTools.PropertyGetter(typeof(PhotomodeController), nameof(PhotomodeController.IsActive)), postfix: new HarmonyMethod(self, nameof(Active)));
+        harmony.Patch(AccessTools.Method(typeof(WalkBody), "LateUpdate"), postfix: new HarmonyMethod(self, nameof(ShowMe)));
+    }
+
+    // the game hides my own figure and builds it without a head
+    private static void ShowMe(WalkBody __instance)
+    {
+        var body = __instance.body_;
+        if (!PhotomodeController.IsActive || body == null || !__instance.IsWalking)
+            return;
+        body.SetVisible(true);
+        if (_shown == null)
+        {
+            var figure = body.Model != null ? body.Model.GetComponentInChildren<character_animController>(true) : null;
+            _shown = __instance;
+            _head = figure != null ? figure.character_headBone : null;
+            if (_head != null)
+                _headWas = _head.localScale;
+            _nextShadows = 0f;
+            _log.LogInfo("Photo mode: own figure shown");
+        }
+        // clothes can come in later
+        if (Time.unscaledTime >= _nextShadows)
+        {
+            _nextShadows = Time.unscaledTime + 1f;
+            Shadows(body, ShadowCastingMode.On);
+        }
+        if (_head != null)
+            _head.localScale = Vector3.one;
+    }
+
+    private static void HideMe()
+    {
+        if (_head != null)
+            _head.localScale = _headWas;
+        if (_shown != null && _shown.body_ != null)
+            Shadows(_shown.body_, ShadowCastingMode.Off);
+        _shown = null;
+        _head = null;
+    }
+
+    private static void Shadows(CharacterAvatar body, ShadowCastingMode mode)
+    {
+        if (body.Model == null)
+            return;
+        foreach (var skin in body.Model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            skin.shadowCastingMode = mode;
     }
 
     private static void Freeze(ref bool __result)
@@ -67,6 +118,7 @@ internal static class PhotoLive
 
     private static void Release()
     {
+        HideMe();
         var car = _car;
         _car = null;
         if (car == null || car.rigid == null)
